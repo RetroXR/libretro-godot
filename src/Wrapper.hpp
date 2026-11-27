@@ -26,6 +26,7 @@
 #include "TransferPakInterface.hpp"
 #include "NfcReader.hpp"
 #include "VideoViews.hpp"
+#include "SaveRegions.hpp"
 #include <deque>
 #include <iterator>
 #include <unordered_map>
@@ -398,6 +399,32 @@ public:
     /// The live SAVE_RAM window for one region, or nullptr when the core
     /// has no such block or the region will not fit inside it.
     uint8_t* SramRegionWindow(int index, size_t& out_len);
+
+    // ── Save regions by memory id (SaveRegions.hpp) ─────────────────────────
+    // One file per save MEDIUM, found by the core's own memory id: RetroXR's
+    // N64 forks answer the cartridge's EEPROM / SRAM / FlashRAM, each Controller
+    // Pak and the 64DD disk alone (N64SaveRegions.hpp). Where a core does not
+    // answer the id, `fallback_offset`/`fallback_length` name the same bytes
+    // inside SAVE_RAM (-1 for none). Staged here from any thread, adopted by the
+    // emulation thread at the top of a frame: a pak seated mid-game moves its
+    // file at once, the outgoing one flushed for the last time first.
+    //
+    // A caller using these for a machine must not ALSO give it SetSramPath: the
+    // regions are the same memory, and two files for it means the older wins.
+    void SetSaveRegionPath(unsigned memory_id, const godot::String& path,
+                           int64_t fallback_offset, int64_t fallback_length);
+    /// Netplay: the bytes a region starts from at the next load, instead of
+    /// its file. Never written anywhere unless the region also has a path.
+    void SetSaveRegionData(unsigned memory_id, const godot::PackedByteArray& data);
+    void ClearSaveRegion(unsigned memory_id);
+    void ClearSaveRegions();
+    /// Emu thread: adopt what was staged. `running`: content is loaded.
+    void ApplySaveRegionOps(bool running);
+    /// Emu thread: whether a file (or injected bytes) is bound to this id --
+    /// how RETRO_ENVIRONMENT_GET_N64_SAVE_REGIONS is answered.
+    bool OwnsSaveRegion(unsigned memory_id) const { return m_save_regions.Owns(memory_id); }
+    /// Emu thread: write every region that changed.
+    void FlushSaveRegionsIfDirty(bool final_flush = false) { m_save_regions.FlushAll(final_flush); }
 
     /// The Game Boy cartridge in the Transfer Pak on one controller's port, and
     /// where that cartridge's battery lives. Answered to the core through
@@ -1041,6 +1068,20 @@ public:
     std::array<SramRegion, RETRO_TRANSFER_PAK_PORTS> m_sram_region_pending;
     std::array<bool, RETRO_TRANSFER_PAK_PORTS> m_sram_region_has_pending{};
     std::atomic<bool> m_sram_region_dirty{false};
+
+    // Save regions by memory id. The set is emulation-thread-only; the ops are
+    // staged under the mutex, in the order they were asked for.
+    struct SaveRegionOp
+    {
+        enum Kind { BIND, DATA, UNBIND, CLEAR } kind = BIND;
+        SaveRegionBinding binding;
+    };
+    SaveRegionSet m_save_regions;
+    bool m_save_regions_wired = false;
+    std::mutex m_save_region_mutex;
+    std::vector<SaveRegionOp> m_save_region_ops;
+    std::atomic<bool> m_save_region_dirty{false};
+    void WireSaveRegions();
 
     // Transfer Pak media, per port. Written from the main thread, read from the
     // emulation thread by the interface trampolines, so the table is guarded and

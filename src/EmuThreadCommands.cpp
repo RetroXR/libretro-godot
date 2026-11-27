@@ -144,6 +144,7 @@ void EmuThreadCommandFlushSram::Execute(Wrapper& wrapper)
     wrapper.FlushSramIfDirty();
     wrapper.FlushSramBIfDirty();
     wrapper.FlushRtcIfDirty();
+    wrapper.FlushSaveRegionsIfDirty();
 }
 
 void EmuThreadCommandDiskInfo::Execute(Wrapper& wrapper)

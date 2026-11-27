@@ -473,6 +473,19 @@ public:
     void SetSramRegionPath(int index, const godot::String& path, int64_t offset, int64_t length);
     void ClearSramRegion(int index);
 
+    /// One save MEDIUM bound to a file of its own by the core's memory id (an
+    /// N64 cartridge's EEPROM / SRAM / FlashRAM, a Controller Pak, a 64DD disk:
+    /// N64SaveRegions.hpp). Where the core does not answer the id, the same
+    /// bytes are taken from SAVE_RAM at `fallback_offset` (-1: none). Takes
+    /// effect at the next load, or at once while content runs. A machine bound
+    /// this way gets no SetSramPath. See Wrapper::SetSaveRegionPath.
+    void SetSaveRegionPath(int64_t memory_id, const godot::String& path,
+                           int64_t fallback_offset, int64_t fallback_length);
+    /// Netplay: the bytes a region starts from at the next load.
+    void SetSaveRegionData(int64_t memory_id, const godot::PackedByteArray& data);
+    void ClearSaveRegion(int64_t memory_id);
+    void ClearSaveRegions();
+
     /// The Game Boy cartridge in the Transfer Pak on one controller's port, and
     /// where that cartridge's battery lives. Per PORT, unlike the `gb` subsystem
     /// and the sidecar, which share one cartridge across all four paks.

@@ -4,6 +4,7 @@
 
 #include "LinkCoordinator.hpp"
 #include "Wrapper.hpp"
+#include "N64SaveRegions.hpp"
 #include "Debug.hpp"
 #include "InputHandler.hpp"
 #include "VideoHandler.hpp"
@@ -156,6 +157,7 @@ static bool runloop_clear_all_thread_waits(uint32_t clear_threads, void* data)
     X(RETRO_ENVIRONMENT_GET_DEVICE_DISPLAY_INTERFACE) \
     X(RETRO_ENVIRONMENT_SET_ACCESSORY_INTERFACE) \
     X(RETRO_ENVIRONMENT_GET_NFC_INTERFACE)     X(RETRO_ENVIRONMENT_GET_JOYPAD_ID_COUNT) \
+    X(RETRO_ENVIRONMENT_GET_N64_SAVE_REGIONS) \
     X(RETRO_ENVIRONMENT_GET_PLAYLIST_DIRECTORY) \
     X(RETRO_ENVIRONMENT_GET_FILE_BROWSER_START_DIRECTORY) \
     X(RETRO_ENVIRONMENT_RETROARCH_START_BLOCK) \
@@ -378,6 +380,17 @@ bool EnvironmentHandler::Callback(uint32_t cmd, void* data)
         if (!data || (off && *off && *off != '0'))
             return false;
         *static_cast<unsigned*>(data) = 32;
+        return true;
+    }
+    // RetroXR's N64 forks ask when they mount a 64DD disk: true when a save
+    // region is bound to the disk, and the core then writes no .disk_save.
+    case RETRO_ENVIRONMENT_GET_N64_SAVE_REGIONS:
+    {
+        if (!data)
+            return false;
+        bool owns = instance->OwnsSaveRegion(RETRO_MEMORY_N64_DD_DISK);
+        *static_cast<bool*>(data) = owns;
+        Log(std::string("N64: 64DD disk save kept by the ") + (owns ? "frontend" : "core"));
         return true;
     }
     case RETRO_ENVIRONMENT_GET_PLAYLIST_DIRECTORY:                              return EnvironmentNotImplemented(cmd);

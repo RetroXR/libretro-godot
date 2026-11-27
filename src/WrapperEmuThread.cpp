@@ -154,7 +154,10 @@ void Wrapper::EmulationThreadLoop()
                 FlushSramBIfDirty(true);
                 FlushRtcIfDirty(true);
                 FlushSramRegionsIfDirty(true);
+                m_save_regions.FlushAll(true);
             }
+            // The next run reads every region's file again.
+            m_save_regions.Unload();
             FlushPackIfDirty(true);
             m_sram_pending = godot::PackedByteArray();
             if (context_initialized)
@@ -192,6 +195,9 @@ void Wrapper::EmulationThreadLoop()
     // Before retro_load_game: options set while the core did not yet exist are
     // exactly the ones that decide how it loads.
     ApplyPendingCoreOptions();
+    // So are the save regions: a core asks during the load whether the frontend
+    // keeps its 64DD disk (RETRO_ENVIRONMENT_GET_N64_SAVE_REGIONS).
+    ApplySaveRegionOps(false);
 
     if (!m_subsystem_ident.empty())
     {
@@ -617,6 +623,9 @@ void Wrapper::EmulationThreadLoop()
     // The Controller Paks last: LoadSramFromSource has just put the cartridge
     // .srm's own copy of these bytes in place, and the pak files are the truth.
     LoadSramRegionsFromSource();
+    // Save media with a memory id of their own (an N64 cartridge's EEPROM, a
+    // pak, a disk). One whose memory the core has not made yet waits for it.
+    m_save_regions.LoadAll();
     sram_active = true;
     m_sram_flush_counter = m_frame_counter.load(std::memory_order_relaxed);
 
@@ -683,6 +692,10 @@ void Wrapper::EmulationThreadLoop()
         // at the next flush tick: the check is one atomic read when nothing
         // moved, and seating a pak is a thing done by hand.
         ApplySramRegionSwaps();
+        ApplySaveRegionOps(true);
+        // A 64DD disk is mounted inside the first retro_run, so its region binds
+        // the frame after; a size query per waiting region until then.
+        m_save_regions.LoadLate();
 
         // Battery save: dirty-check flush roughly every 10 seconds of frames.
         //
@@ -706,6 +719,7 @@ void Wrapper::EmulationThreadLoop()
                 FlushSramBIfDirty();
                 FlushRtcIfDirty();
                 FlushSramRegionsIfDirty();
+                m_save_regions.FlushAll(false);
                 FlushPackIfDirty();
             }
         }

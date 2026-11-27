@@ -510,6 +510,31 @@ void Libretro::ClearSramRegion(int index)
 }
 
 
+void Libretro::SetSaveRegionPath(int64_t memory_id, const godot::String& path,
+                                 int64_t fallback_offset, int64_t fallback_length)
+{
+    m_wrapper->SetSaveRegionPath(static_cast<unsigned>(memory_id), path, fallback_offset, fallback_length);
+}
+
+
+void Libretro::SetSaveRegionData(int64_t memory_id, const godot::PackedByteArray& data)
+{
+    m_wrapper->SetSaveRegionData(static_cast<unsigned>(memory_id), data);
+}
+
+
+void Libretro::ClearSaveRegion(int64_t memory_id)
+{
+    m_wrapper->ClearSaveRegion(static_cast<unsigned>(memory_id));
+}
+
+
+void Libretro::ClearSaveRegions()
+{
+    m_wrapper->ClearSaveRegions();
+}
+
+
 void Libretro::SetTransferPak(int port, const godot::String& rom_path, const godot::String& ram_path)
 {
     m_wrapper->SetTransferPak(port, rom_path, ram_path);
@@ -1010,6 +1035,10 @@ void Libretro::_bind_methods()
         "SRAM_B_PCSX_MEMCARD2", Wrapper::SRAM_B_PCSX_MEMCARD2);
     ClassDB::bind_method(D_METHOD("SetSramRegionPath", "index", "path", "offset", "length"), &Libretro::SetSramRegionPath);
     ClassDB::bind_method(D_METHOD("ClearSramRegion", "index"), &Libretro::ClearSramRegion);
+    ClassDB::bind_method(D_METHOD("SetSaveRegionPath", "memory_id", "path", "fallback_offset", "fallback_length"), &Libretro::SetSaveRegionPath);
+    ClassDB::bind_method(D_METHOD("SetSaveRegionData", "memory_id", "data"), &Libretro::SetSaveRegionData);
+    ClassDB::bind_method(D_METHOD("ClearSaveRegion", "memory_id"), &Libretro::ClearSaveRegion);
+    ClassDB::bind_method(D_METHOD("ClearSaveRegions"), &Libretro::ClearSaveRegions);
     ClassDB::bind_method(D_METHOD("SetTransferPak", "port", "rom_path", "ram_path"), &Libretro::SetTransferPak);
     ClassDB::bind_method(D_METHOD("SetTransferPakClock", "port", "rtc_path"), &Libretro::SetTransferPakClock);
     ClassDB::bind_method(D_METHOD("ClearTransferPak", "port"), &Libretro::ClearTransferPak);

@@ -55,6 +55,9 @@ TESTS = {
     # the bus cannot be set up. Run it on its own (--only link_bench), because
     # it is slow by design and its numbers want reading, not gating.
     "link_bench.cpp": ["LinkCoordinator.cpp"],
+    # Header-only: Wrapper drives it, but every decision about which memory a
+    # save region reads and what it writes is in SaveRegions.hpp.
+    "save_regions_test.cpp": [],
 }
 
 INCLUDES = [

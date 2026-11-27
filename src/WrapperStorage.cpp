@@ -879,4 +879,101 @@ unsigned Wrapper::TransferPakGenerationFor(unsigned port)
     return m_transfer_pak_generation[port];
 }
 
+// -- Save regions by memory id (SaveRegions.hpp) ------------------------------
+
+void Wrapper::WireSaveRegions()
+{
+    if (m_save_regions_wired)
+        return;
+    m_save_regions_wired = true;
+    m_save_regions.SetCore(
+        [this](unsigned id) -> void* {
+            return (m_core && m_core->retro_get_memory_data) ? m_core->retro_get_memory_data(id) : nullptr;
+        },
+        [this](unsigned id) -> size_t {
+            return (m_core && m_core->retro_get_memory_size) ? m_core->retro_get_memory_size(id) : 0;
+        });
+    m_save_regions.SetLog([](int level, const std::string& line) {
+        if (level >= 2)
+            LogError(line);
+        else if (level == 1)
+            LogWarning(line);
+        else
+            Log(line);
+    });
+    // Announced like every other save, so RomM sync and the save panels hear
+    // about a region's file the moment it is complete on disk.
+    m_save_regions.SetFlushed([this](const std::string& path, size_t size, bool final_flush) {
+        if (Libretro* node = LiveLibretroNode())
+            node->NotifySramFlushed(godot::String::utf8(path.c_str()), static_cast<int64_t>(size), final_flush);
+    });
+}
+
+void Wrapper::SetSaveRegionPath(unsigned memory_id, const godot::String& path,
+                                int64_t fallback_offset, int64_t fallback_length)
+{
+    SaveRegionOp op;
+    op.kind = SaveRegionOp::BIND;
+    op.binding.id = memory_id;
+    op.binding.path = path.utf8().get_data();
+    op.binding.fallback_offset = fallback_offset;
+    op.binding.fallback_length = fallback_length > 0 ? static_cast<size_t>(fallback_length) : 0;
+    std::lock_guard<std::mutex> lock(m_save_region_mutex);
+    m_save_region_ops.push_back(std::move(op));
+    m_save_region_dirty.store(true, std::memory_order_release);
+}
+
+void Wrapper::SetSaveRegionData(unsigned memory_id, const godot::PackedByteArray& data)
+{
+    SaveRegionOp op;
+    op.kind = SaveRegionOp::DATA;
+    op.binding.id = memory_id;
+    op.binding.data.assign(data.ptr(), data.ptr() + data.size());
+    op.binding.has_data = true;
+    std::lock_guard<std::mutex> lock(m_save_region_mutex);
+    m_save_region_ops.push_back(std::move(op));
+    m_save_region_dirty.store(true, std::memory_order_release);
+}
+
+void Wrapper::ClearSaveRegion(unsigned memory_id)
+{
+    SaveRegionOp op;
+    op.kind = SaveRegionOp::UNBIND;
+    op.binding.id = memory_id;
+    std::lock_guard<std::mutex> lock(m_save_region_mutex);
+    m_save_region_ops.push_back(std::move(op));
+    m_save_region_dirty.store(true, std::memory_order_release);
+}
+
+void Wrapper::ClearSaveRegions()
+{
+    SaveRegionOp op;
+    op.kind = SaveRegionOp::CLEAR;
+    std::lock_guard<std::mutex> lock(m_save_region_mutex);
+    m_save_region_ops.push_back(std::move(op));
+    m_save_region_dirty.store(true, std::memory_order_release);
+}
+
+void Wrapper::ApplySaveRegionOps(bool running)
+{
+    WireSaveRegions();
+    if (!m_save_region_dirty.exchange(false, std::memory_order_acq_rel))
+        return;
+    std::vector<SaveRegionOp> ops;
+    {
+        std::lock_guard<std::mutex> lock(m_save_region_mutex);
+        ops.swap(m_save_region_ops);
+    }
+    for (const SaveRegionOp& op : ops)
+    {
+        switch (op.kind)
+        {
+        case SaveRegionOp::BIND:   m_save_regions.Bind(op.binding, running); break;
+        case SaveRegionOp::DATA:   m_save_regions.SetData(op.binding.id, op.binding.data); break;
+        case SaveRegionOp::UNBIND: m_save_regions.Unbind(op.binding.id); break;
+        case SaveRegionOp::CLEAR:  m_save_regions.Clear(); break;
+        }
+    }
+}
+
 }
