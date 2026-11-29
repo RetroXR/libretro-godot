@@ -1,5 +1,6 @@
 #pragma once
 
+#include <godot_cpp/classes/audio_stream_player3d.hpp>
 #include <godot_cpp/classes/node3d.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
@@ -281,6 +282,13 @@ public:
     /// (GetControllerAudioVoiceId the left, GetControllerAudioRightVoiceId the
     /// right), rather than one: a Wii U GamePad's two speakers. Off by default.
     void SetControllerAudioStereo(int port, int index, bool stereo);
+    /// Without Meta XR Audio: play device `index` on `port` at `location` (0 a
+    /// controller, 1 a memory card slot) on `player`, which the caller owns and
+    /// poses, rather than mixing it into the console's own sound. Ask every frame;
+    /// null hands it back. With the SDK the device has a voice and this is a no-op.
+    void SetDeviceAudioPlayer(int location, int port, int index, godot::AudioStreamPlayer3D* player);
+    /// True while that device plays on the player handed over above.
+    bool IsDeviceAudioOnPlayer(int location, int port, int index);
     /// The right voice of a stereo controller device, or -1 (mono, or no sound yet).
     int GetControllerAudioRightVoiceId(int port, int index);
 

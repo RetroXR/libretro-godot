@@ -223,6 +223,22 @@ void Libretro::SetControllerAudioStereo(int port, int index, bool stereo)
     m_wrapper->m_audio_handler->SetControllerStereo(0u, static_cast<unsigned>(port), static_cast<unsigned>(index), stereo);
 }
 
+void Libretro::SetDeviceAudioPlayer(int location, int port, int index, AudioStreamPlayer3D* player)
+{
+    if (!m_wrapper || !m_wrapper->m_audio_handler || location < 0 || port < 0 || index < 0)
+        return;
+    m_wrapper->m_audio_handler->SetControllerPlayer(static_cast<unsigned>(location),
+        static_cast<unsigned>(port), static_cast<unsigned>(index), player);
+}
+
+bool Libretro::IsDeviceAudioOnPlayer(int location, int port, int index)
+{
+    if (!m_wrapper || !m_wrapper->m_audio_handler || location < 0 || port < 0 || index < 0)
+        return false;
+    return m_wrapper->m_audio_handler->IsControllerOnPlayer(static_cast<unsigned>(location),
+        static_cast<unsigned>(port), static_cast<unsigned>(index));
+}
+
 int Libretro::GetControllerAudioRightVoiceId(int port, int index)
 {
     if (!m_wrapper || !m_wrapper->m_audio_handler || port < 0 || index < 0)
@@ -964,6 +980,8 @@ void Libretro::_bind_methods()
     ClassDB::bind_method(D_METHOD("GetDeviceAudioVoiceId", "location", "port", "index"), &Libretro::GetDeviceAudioVoiceId, DEFVAL(0));
     ClassDB::bind_method(D_METHOD("SetControllerAudioStereo", "port", "index", "stereo"), &Libretro::SetControllerAudioStereo);
     ClassDB::bind_method(D_METHOD("GetControllerAudioRightVoiceId", "port", "index"), &Libretro::GetControllerAudioRightVoiceId, DEFVAL(0));
+    ClassDB::bind_method(D_METHOD("SetDeviceAudioPlayer", "location", "port", "index", "player"), &Libretro::SetDeviceAudioPlayer);
+    ClassDB::bind_method(D_METHOD("IsDeviceAudioOnPlayer", "location", "port", "index"), &Libretro::IsDeviceAudioOnPlayer);
     ClassDB::bind_method(D_METHOD("IsAudioReady"), &Libretro::IsAudioReady);
     ClassDB::bind_method(D_METHOD("SetAudioChannelMode", "mode"), &Libretro::SetAudioChannelMode);
     ClassDB::bind_method(D_METHOD("SetSurroundEnabled", "on"), &Libretro::SetSurroundEnabled);

@@ -200,8 +200,16 @@ public:
     /// first time that device makes a sound, so GDScript can put it on the
     /// device: a controller's (location 0) or a memory card slot's (location 1).
     ///
+    /// Without the SDK it plays on an AudioStreamPlayer3D the device's owner
+    /// handed over (SetControllerPlayer), so it is still the DEVICE's sound and
+    /// not the television's: a Wii U GamePad keeps playing with the set tuned to
+    /// another input, as the console's separate GamePad stream does.
+    ///
     /// False tells the core to mix the block into its main stream instead: the
-    /// fallback backend has no voices to give, and the SDK can run out of them.
+    /// SDK ran out of voices, or no owner has handed over a player for it. A
+    /// SILENT block is never refused for want of a player, since the Wii U core
+    /// stops offering a device for good at its first refusal and its owner may
+    /// claim it a frame late.
     bool PushControllerFrames(unsigned location, unsigned port, unsigned index,
                               const int16_t* data, size_t frames);
 
@@ -215,6 +223,16 @@ public:
     /// rather than folding it to one (a Wii U GamePad's two speakers). Off for
     /// every device until asked; taken up on the device's next block.
     void SetControllerStereo(unsigned location, unsigned port, unsigned index, bool stereo);
+    /// Where device `index` on `port` at `location` plays when there is no Meta XR
+    /// Audio: `player` (owned and posed by GDScript) is given a generator at the
+    /// core's rate and played. Main thread; asked every frame by the owner (a
+    /// core started again is a new handler, and a rate change rebuilds the
+    /// generator here). Null lets the device go back to the main stream. With
+    /// the SDK the device has a voice of its own and the player is left alone.
+    void SetControllerPlayer(unsigned location, unsigned port, unsigned index,
+                             godot::AudioStreamPlayer3D* player);
+    /// True while that device's sound goes to its owner's player (fallback path).
+    bool IsControllerOnPlayer(unsigned location, unsigned port, unsigned index) const;
 
 private:
     // --- fallback: Godot's own 3D panning -----------------------------------
@@ -295,6 +313,16 @@ private:
         std::vector<float> in_float;
         std::vector<float> out_float;
         godot::PackedVector2Array push_buf;
+        /// Fallback path: the owner's player (instance id, 0 = none handed over)
+        /// and the playback of the generator given to it. `stale` asks the next
+        /// SetControllerPlayer to build the generator again (a rate change, or a
+        /// player handed over before the sink was up). `primed`: filled with
+        /// silence to the main stream's depth once, so the two land together.
+        uint64_t player_id = 0;
+        godot::Ref<godot::AudioStreamGeneratorPlayback> playback;
+        bool stale = false;
+        bool primed = false;
+        std::atomic<bool> on_player{false};
     };
     ControllerVoice m_controller_voices[k_device_locations * k_controller_ports * k_controller_devices];
     /// The ratio the last main batch was resampled at, rate trim included. The
@@ -305,6 +333,11 @@ private:
     /// back as well. Under m_sink_mutex.
     void ReleaseControllerVoices(bool destroy_voices);
     void FlushControllerVoices();
+    /// The fallback half of PushControllerFrames. Under m_sink_mutex.
+    bool PushControllerToPlayer(ControllerVoice& cv, unsigned location, unsigned port, unsigned index,
+                                const int16_t* data, size_t frames);
+    /// Drop every handed-over player's generator (DeInit, a rate change). Under m_sink_mutex.
+    void ForgetControllerPlayers(bool keep_claims);
 
     /// Cores declare their own rate (32040 Hz SNES, 44100 PSX, 48000 N64) while
     /// the SDK context runs at Godot's mix rate, so anything that does not match

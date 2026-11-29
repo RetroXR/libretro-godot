@@ -642,6 +642,8 @@ bool AudioHandler::ReinitSampleRate(double sample_rate)
 
         m_audio_stream_generator = replacement;
         m_audio_stream_generator_playback = replacement_playback;
+        // Rebuilt at the new rate by each owner's next SetControllerPlayer.
+        ForgetControllerPlayers(true);
         if (!m_playing.load(std::memory_order_relaxed))
             player->stop();
     }
@@ -711,6 +713,7 @@ void AudioHandler::DeInit()
     std::lock_guard<std::recursive_mutex> sink_lock(m_sink_mutex);
 
     ReleaseControllerVoices(true);
+    ForgetControllerPlayers(false);
     // Before m_use_sdk is cleared below, for the reason the controller voices are
     // released first: LiveMx() is gated on it, so afterwards there is nothing to
     // hand the four extra voices back to and they are leaked for the process.
@@ -802,6 +805,7 @@ void AudioHandler::SetPlaying(bool playing)
     }
     else
     {
+        FlushControllerVoices();
         player->stop();
     }
 }
@@ -1045,13 +1049,15 @@ bool AudioHandler::PushControllerFrames(unsigned location, unsigned port, unsign
     // in instead would change nothing.
     if (!m_sink_ready.load(std::memory_order_relaxed))
         return true;
-    Object* mx = m_use_sdk ? LiveMx() : nullptr;
+    ControllerVoice& cv = m_controller_voices[(location * k_controller_ports + port) * k_controller_devices + index];
+    if (!m_use_sdk)
+        return PushControllerToPlayer(cv, location, port, index, data, frames);
+    Object* mx = LiveMx();
     if (mx == nullptr)
         return false;
     if (!m_accept_audio.load(std::memory_order_relaxed))
         return true;
 
-    ControllerVoice& cv = m_controller_voices[(location * k_controller_ports + port) * k_controller_devices + index];
     int voice = cv.voice.load(std::memory_order_relaxed);
     if (voice < 0)
     {
@@ -1161,6 +1167,125 @@ bool AudioHandler::PushControllerFrames(unsigned location, unsigned port, unsign
     return true;
 }
 
+bool AudioHandler::PushControllerToPlayer(ControllerVoice& cv, unsigned location, unsigned port,
+                                          unsigned index, const int16_t* data, size_t frames)
+{
+    (void)location; (void)port; (void)index;
+    if (cv.playback.is_null())
+    {
+        if (cv.player_id != 0)
+            return true;    // handed over, its generator being built: a few ms lost, never the TV
+        // Nobody has asked to play this device: back into the main stream, as with
+        // no interface. Silence is taken, not refused: the Wii U core stops
+        // offering the GamePad at its first refusal, and the GamePad hands its
+        // player over a frame after the core starts.
+        for (size_t i = 0; i < frames * 2; ++i)
+            if (data[i] != 0)
+                return false;
+        return true;
+    }
+    if (!m_accept_audio.load(std::memory_order_relaxed))
+        return true;
+
+    cv.in_float.resize(frames * 2);
+    for (size_t i = 0; i < frames * 2; ++i)
+        cv.in_float[i] = data[i] / 32768.0f;
+    // Once, before its first block: silence to the main stream's depth, so the
+    // device's sound lands with the game's. Both generators have one rate and one
+    // buffer length, so the empty one's free space is the main one's capacity.
+    if (!cv.primed)
+    {
+        cv.primed = true;
+        if (m_audio_stream_generator_playback.is_valid())
+        {
+            const int32_t depth = cv.playback->get_frames_available()
+                                - m_audio_stream_generator_playback->get_frames_available();
+            if (depth > 0)
+            {
+                cv.push_buf.resize(depth);
+                cv.push_buf.fill(Vector2());
+                cv.playback->push_buffer(cv.push_buf);
+            }
+        }
+    }
+    FillStereoBuffer(cv.push_buf, cv.in_float.data(), frames);
+    // A full generator drops the block, as the main path does.
+    if (cv.playback->can_push_buffer(static_cast<int32_t>(frames)))
+        cv.playback->push_buffer(cv.push_buf);
+    return true;
+}
+
+void AudioHandler::SetControllerPlayer(unsigned location, unsigned port, unsigned index,
+                                       AudioStreamPlayer3D* player)
+{
+    if (location >= k_device_locations || port >= k_controller_ports || index >= k_controller_devices)
+        return;
+    ControllerVoice& cv = m_controller_voices[(location * k_controller_ports + port) * k_controller_devices + index];
+    const uint64_t id = player ? static_cast<uint64_t>(player->get_instance_id()) : 0;
+    std::lock_guard<std::recursive_mutex> lock(m_sink_mutex);
+    const bool ready = m_sink_ready.load(std::memory_order_relaxed);
+    if (id == cv.player_id && !cv.stale && (id == 0 || m_use_sdk || cv.playback.is_valid()))
+        return;
+    const std::string what = std::string(location == 0 ? "controller " : "memory card slot ")
+        + std::to_string(port) + "." + std::to_string(index);
+    if (id != cv.player_id)
+        Log("AudioHandler: " + what + (id ? " handed a player of its own" : " gave its player back"));
+    cv.player_id = id;
+    cv.playback.unref();
+    cv.primed = false;
+    cv.stale = false;
+    cv.on_player.store(false, std::memory_order_release);
+    // The SDK gives the device a voice of its own; the player stays silent.
+    if (!player || m_use_sdk)
+        return;
+    if (!ready || m_audio_sample_rate <= 0.0)
+    {
+        cv.stale = true;    // asked again next frame, once the sink is up
+        return;
+    }
+    Ref<AudioStreamGenerator> gen;
+    gen.instantiate();
+    gen->set_mix_rate(m_audio_sample_rate);
+    gen->set_buffer_length(m_audio_buffer_capacity_sec);
+    player->set_stream(gen);
+    player->play();
+    cv.playback = player->get_stream_playback();
+    if (cv.playback.is_null())
+    {
+        LogWarning("AudioHandler: " + what + "'s player would not start; its sound goes to the main stream");
+        player->stop();
+        return;
+    }
+    cv.on_player.store(true, std::memory_order_release);
+    Log("AudioHandler: " + what + " plays on its own player at "
+        + std::to_string(static_cast<int>(m_audio_sample_rate)) + " Hz (no Meta XR Audio)");
+}
+
+bool AudioHandler::IsControllerOnPlayer(unsigned location, unsigned port, unsigned index) const
+{
+    if (location >= k_device_locations || port >= k_controller_ports || index >= k_controller_devices)
+        return false;
+    return m_controller_voices[(location * k_controller_ports + port) * k_controller_devices + index]
+        .on_player.load(std::memory_order_acquire);
+}
+
+void AudioHandler::ForgetControllerPlayers(bool keep_claims)
+{
+    for (ControllerVoice& cv : m_controller_voices)
+    {
+        cv.playback.unref();
+        cv.primed = false;
+        cv.on_player.store(false, std::memory_order_release);
+        if (keep_claims)
+            cv.stale = cv.player_id != 0;
+        else
+        {
+            cv.player_id = 0;
+            cv.stale = false;
+        }
+    }
+}
+
 int AudioHandler::GetControllerRightVoiceId(unsigned location, unsigned port, unsigned index) const
 {
     if (location >= k_device_locations || port >= k_controller_ports || index >= k_controller_devices)
@@ -1207,6 +1332,12 @@ void AudioHandler::ReleaseControllerVoices(bool destroy_voices)
 
 void AudioHandler::FlushControllerVoices()
 {
+    for (ControllerVoice& cv : m_controller_voices)
+    {
+        if (cv.playback.is_valid())
+            cv.playback->clear_buffer();
+        cv.primed = false;
+    }
     Object* mx = m_use_sdk ? LiveMx() : nullptr;
     if (!mx)
         return;
