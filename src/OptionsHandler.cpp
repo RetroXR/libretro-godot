@@ -1,4 +1,5 @@
 #include "OptionsHandler.hpp"
+#include "Utf8Path.hpp"
 
 #include <fstream>
 #include <filesystem>
@@ -24,8 +25,8 @@ std::string OptionsHandler::ResolvePersistencePath() const
     if (!wrapper || !wrapper->m_core)
         return {};
 
-    return (std::filesystem::path(wrapper->GetRootDirectory()) / "core_options"
-        / (wrapper->m_core->GetName() + ".opt")).string();
+    return Xenu::PathToUtf8(Xenu::PathFromUtf8(wrapper->GetRootDirectory()) / "core_options"
+        / Xenu::PathFromUtf8(wrapper->m_core->GetName() + ".opt"));
 }
 
 bool OptionsHandler::GetCoreOptionsVersion(uint32_t* version)
@@ -376,7 +377,7 @@ void OptionsHandler::SerializeToFile()
         LogError("SerializeToFile: no options persistence path");
         return;
     }
-    std::filesystem::path file_path(resolved_path);
+    const std::filesystem::path file_path = Xenu::PathFromUtf8(resolved_path);
     
     if (!std::filesystem::is_regular_file(file_path))
     {
@@ -395,7 +396,7 @@ void OptionsHandler::SerializeToFile()
     std::ofstream file(file_path, std::ofstream::trunc);
     if (!file.is_open())
     {
-        LogError("Failed to open options file for writing: " + file_path.string());
+        LogError("Failed to open options file for writing: " + Xenu::PathToUtf8(file_path));
         return;
     }
 
@@ -403,9 +404,9 @@ void OptionsHandler::SerializeToFile()
         file << key << " = \"" << value << "\"\n";
     file.close();
     if (!file)
-        LogError("Options: short write to " + file_path.string());
+        LogError("Options: short write to " + Xenu::PathToUtf8(file_path));
     else
-        Log("Options: wrote " + std::to_string(m_variables.size()) + " key(s) to " + file_path.string());
+        Log("Options: wrote " + std::to_string(m_variables.size()) + " key(s) to " + Xenu::PathToUtf8(file_path));
 }
 
 void OptionsHandler::DeserializeFromFile()
@@ -416,11 +417,11 @@ void OptionsHandler::DeserializeFromFile()
         LogError("DeserializeFromFile: no options persistence path");
         return;
     }
-    std::filesystem::path file_path(resolved_path);
+    const std::filesystem::path file_path = Xenu::PathFromUtf8(resolved_path);
 
     if (!std::filesystem::is_regular_file(file_path))
     {
-        Log("Options: no file at " + file_path.string() + ", core defaults in force");
+        Log("Options: no file at " + Xenu::PathToUtf8(file_path) + ", core defaults in force");
         if (m_create_persistence_if_missing)
             SerializeToFile();
         return;
@@ -429,7 +430,7 @@ void OptionsHandler::DeserializeFromFile()
     std::ifstream file(file_path);
     if (!file.is_open())
     {
-        LogError("Failed to open options file: " + file_path.string());
+        LogError("Failed to open options file: " + Xenu::PathToUtf8(file_path));
         return;
     }
 
@@ -472,7 +473,7 @@ void OptionsHandler::DeserializeFromFile()
             ++stale;
         }
     }
-    Log("Options: read " + file_path.string() + ", " + std::to_string(applied) + " key(s) applied" +
+    Log("Options: read " + Xenu::PathToUtf8(file_path) + ", " + std::to_string(applied) + " key(s) applied" +
         (stale ? ", " + std::to_string(stale) + " unknown to this core" : std::string()));
 }
 }

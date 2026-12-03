@@ -1,4 +1,5 @@
 #include "Libretro.hpp"
+#include "Utf8Path.hpp"
 
 #include "LinkCoordinator.hpp"
 #include "Wrapper.hpp"
@@ -828,7 +829,7 @@ bool Libretro::CoreHasExport(const String& root_directory, const String& core_na
 {
     const std::string core_path = Wrapper::ResolveCorePath(
         std::string(root_directory.utf8().get_data()), std::string(core_name.utf8().get_data()));
-    if (!std::filesystem::is_regular_file(core_path))
+    if (!std::filesystem::is_regular_file(Xenu::PathFromUtf8(core_path)))
         return false;
     void* handle = Xenu::DynLib_Open(core_path.c_str());
     if (!handle)
@@ -876,17 +877,17 @@ Dictionary Libretro::PeekCoreOptions(const String& root_directory, const String&
     // so a core that decides what to publish from what it finds in them decides it
     // here the way it will decide it at launch.
     Xenu::PeekDirectories directories;
-    directories.system_directory      = std::filesystem::path(root).append("system").append(core).string();
-    directories.save_directory        = std::filesystem::path(root).append("save").append(core).string();
-    directories.core_assets_directory = std::filesystem::path(root).append("core_assets").append(core).string();
+    directories.system_directory      = Xenu::PathToUtf8(Xenu::PathFromUtf8(root) / "system" / Xenu::PathFromUtf8(core));
+    directories.save_directory        = Xenu::PathToUtf8(Xenu::PathFromUtf8(root) / "save" / Xenu::PathFromUtf8(core));
+    directories.core_assets_directory = Xenu::PathToUtf8(Xenu::PathFromUtf8(root) / "core_assets" / Xenu::PathFromUtf8(core));
 
     // Qualified: the member function name would otherwise hide the free one.
     OptionsHandler options;
     const std::filesystem::path options_path =
-        std::filesystem::path(root) / "core_options" / (core + ".opt");
+        Xenu::PathFromUtf8(root) / "core_options" / Xenu::PathFromUtf8(core + ".opt");
     // Peeking may read this core's saved choices, but merely opening the menu
     // must not create a defaults file or touch another running instance.
-    options.SetPersistencePath(options_path.string(), false);
+    options.SetPersistencePath(Xenu::PathToUtf8(options_path), false);
     if (!Xenu::PeekCoreOptions(core_path, directories, options))
         return result;
 

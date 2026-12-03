@@ -31,6 +31,7 @@
 #include <vector>
 
 #include "NfcInterface.hpp"
+#include "Utf8Path.hpp"
 
 namespace Xenu
 {
@@ -189,11 +190,7 @@ private:
     {
         // u8path is deprecated from C++20, where char8_t says the same thing;
         // the tests build as C++17 and the extension newer.
-#if defined(__cpp_lib_char8_t)
-        return std::filesystem::path(std::u8string(path.begin(), path.end()));
-#else
-        return std::filesystem::u8path(path);
-#endif
+        return Xenu::PathFromUtf8(path);
     }
 
     static bool ReadFile(const std::string& path, std::vector<uint8_t>& out)

@@ -1,4 +1,5 @@
 #include "Wrapper.hpp"
+#include "Utf8Path.hpp"
 
 #include "RetroAchievements.hpp"
 
@@ -267,7 +268,7 @@ void Wrapper::EmulationThreadLoop()
                 continue;
             }
 
-            if (!std::filesystem::is_regular_file(path))
+            if (!std::filesystem::is_regular_file(Xenu::PathFromUtf8(path)))
             {
                 LogError("Subsystem file not found (rom " + std::to_string(i) + ", " + rom.desc + "): " + path);
                 NotifyContentLoadFailed("One of the files for this system is missing.");
@@ -287,7 +288,7 @@ void Wrapper::EmulationThreadLoop()
                 continue;
             }
 
-            std::ifstream file(path, std::ios::binary | std::ios::ate);
+            std::ifstream file(Xenu::PathFromUtf8(path), std::ios::binary | std::ios::ate);
             if (!file)
             {
                 LogError("Failed to open subsystem file: " + path);
@@ -369,7 +370,7 @@ void Wrapper::EmulationThreadLoop()
     }
     else
     {
-        if (!std::filesystem::is_regular_file(m_game_path))
+        if (!std::filesystem::is_regular_file(Xenu::PathFromUtf8(m_game_path)))
         {
             LogError("Game not found: " + m_game_path);
             NotifyContentLoadFailed("The game file is missing.");
@@ -390,7 +391,7 @@ void Wrapper::EmulationThreadLoop()
         }
         else
         {
-            std::ifstream file(m_game_path, std::ios::binary | std::ios::ate);
+            std::ifstream file(Xenu::PathFromUtf8(m_game_path), std::ios::binary | std::ios::ate);
             if (!file)
             {
                 LogError("Failed to open game file: " + m_game_path);

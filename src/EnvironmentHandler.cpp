@@ -1,4 +1,5 @@
 #include "EnvironmentHandler.hpp"
+#include "Utf8Path.hpp"
 
 #include <godot_cpp/variant/string.hpp>
 
@@ -429,10 +430,10 @@ bool EnvironmentHandler::GetSystemDirectory(const char** directory)
         return false;
     }
 
-    if (!std::filesystem::is_directory(m_system_directory))
+    if (!std::filesystem::is_directory(Xenu::PathFromUtf8(m_system_directory)))
     {
         std::error_code ec;
-        std::filesystem::create_directories(m_system_directory, ec);
+        std::filesystem::create_directories(Xenu::PathFromUtf8(m_system_directory), ec);
         if (ec)
         {
             LogError("Failed to create system directory: " + m_system_directory + " - " + ec.message());
@@ -457,10 +458,10 @@ bool EnvironmentHandler::GetSaveDirectory(const char** directory)
         return false;
     }
 
-    if (!std::filesystem::is_directory(m_save_directory))
+    if (!std::filesystem::is_directory(Xenu::PathFromUtf8(m_save_directory)))
     {
         std::error_code ec;
-        std::filesystem::create_directories(m_save_directory, ec);
+        std::filesystem::create_directories(Xenu::PathFromUtf8(m_save_directory), ec);
         if (ec)
         {
             LogError("Failed to create save directory: " + m_save_directory + " - " + ec.message());
@@ -485,10 +486,10 @@ bool EnvironmentHandler::GetCoreAssetsDirectory(const char** directory)
         return false;
     }
 
-    if (!std::filesystem::is_directory(m_core_assets_directory))
+    if (!std::filesystem::is_directory(Xenu::PathFromUtf8(m_core_assets_directory)))
     {
         std::error_code ec;
-        std::filesystem::create_directories(m_core_assets_directory, ec);
+        std::filesystem::create_directories(Xenu::PathFromUtf8(m_core_assets_directory), ec);
         if (ec)
         {
             LogError("Failed to create core assets directory: " + m_core_assets_directory + " - " + ec.message());

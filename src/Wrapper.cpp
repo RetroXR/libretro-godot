@@ -1,4 +1,5 @@
 #include "Wrapper.hpp"
+#include "Utf8Path.hpp"
 
 #include "RetroAchievements.hpp"
 
@@ -59,7 +60,7 @@ Wrapper* CurrentThreadWrapper()
 // error names that file.
 std::string Wrapper::ResolveCorePath(const std::string& root_directory, const std::string& core_name)
 {
-    const std::filesystem::path cores_dir = std::filesystem::path(root_directory).append("cores");
+    const std::filesystem::path cores_dir = Xenu::PathFromUtf8(root_directory) / "cores";
 
     static const char* const suffixes[] = {
 #ifdef __ANDROID__
@@ -75,11 +76,11 @@ std::string Wrapper::ResolveCorePath(const std::string& root_directory, const st
 
     for (const char* suffix : suffixes)
     {
-        std::filesystem::path candidate = cores_dir / (core_name + suffix);
+        std::filesystem::path candidate = cores_dir / Xenu::PathFromUtf8(core_name + suffix);
         if (std::filesystem::is_regular_file(candidate))
-            return candidate.string();
+            return Xenu::PathToUtf8(candidate);
     }
-    return (cores_dir / (core_name + suffixes[0])).string();
+    return Xenu::PathToUtf8(cores_dir / Xenu::PathFromUtf8(core_name + suffixes[0]));
 }
 
 void Wrapper::StartContent(const std::string& root_directory, const std::string& core_name, const std::string& game_path)
@@ -127,9 +128,9 @@ void Wrapper::StartSubsystemContent(const std::string& root_directory, const std
     }
     owner->add_child(audio_stream_player);
 
-    std::filesystem::path core_path = ResolveCorePath(root_directory, core_name);
+    const std::string core_path = ResolveCorePath(root_directory, core_name);
 
-    m_core = std::make_unique<Core>(core_path.string());
+    m_core = std::make_unique<Core>(core_path);
     m_trampolines = std::make_unique<CallbackTrampolines>(this);
     m_environment_handler = std::make_unique<EnvironmentHandler>();
     m_video_handler = std::make_unique<VideoHandler>();
@@ -146,7 +147,7 @@ void Wrapper::StartSubsystemContent(const std::string& root_directory, const std
     m_video_handler->Init();
 
     m_root_directory = root_directory;
-    m_temp_directory = std::filesystem::path(root_directory).append("temp").string();
+    m_temp_directory = Xenu::PathToUtf8(Xenu::PathFromUtf8(root_directory) / "temp");
     m_game_path = game_path;
     // Set before the emulation thread is constructed, like everything else here:
     // the std::thread constructor is the synchronisation edge, and these are read
@@ -158,15 +159,15 @@ void Wrapper::StartSubsystemContent(const std::string& root_directory, const std
     m_memory_descriptors.clear();
     m_memory_addrspaces.clear();
     m_supports_achievements = true;
-    std::string system_directory = std::filesystem::path(root_directory).append("system").append(core_name).string();
-    std::string save_directory = std::filesystem::path(root_directory).append("save").append(core_name).string();
-    std::string core_assets_directory = std::filesystem::path(root_directory).append("core_assets").append(core_name).string();
+    std::string system_directory = Xenu::PathToUtf8(Xenu::PathFromUtf8(root_directory) / "system" / Xenu::PathFromUtf8(core_name));
+    std::string save_directory = Xenu::PathToUtf8(Xenu::PathFromUtf8(root_directory) / "save" / Xenu::PathFromUtf8(core_name));
+    std::string core_assets_directory = Xenu::PathToUtf8(Xenu::PathFromUtf8(root_directory) / "core_assets" / Xenu::PathFromUtf8(core_name));
     m_environment_handler->SetDirectories(system_directory, save_directory, core_assets_directory);
 
-    if (!std::filesystem::is_directory(m_temp_directory))
+    if (!std::filesystem::is_directory(Xenu::PathFromUtf8(m_temp_directory)))
     {
         std::error_code ec;
-        std::filesystem::create_directories(m_temp_directory, ec);
+        std::filesystem::create_directories(Xenu::PathFromUtf8(m_temp_directory), ec);
         if (ec)
         {
             LogError("Failed to create temp directory: " + m_temp_directory + " - " + ec.message());

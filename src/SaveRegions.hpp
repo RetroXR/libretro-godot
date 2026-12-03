@@ -1,4 +1,5 @@
 #pragma once
+#include "Utf8Path.hpp"
 
 // SaveRegionSet -- save media that each have a file of their own, found by the
 // core's memory id.
@@ -289,9 +290,9 @@ private:
             std::memcpy(window, r.b.data.data(), n);
             Note(0, Name(r) + ": applied " + std::to_string(n) + " injected bytes" + how);
         }
-        else if (std::filesystem::is_regular_file(r.b.path))
+        else if (std::filesystem::is_regular_file(Xenu::PathFromUtf8(r.b.path)))
         {
-            std::ifstream file(r.b.path, std::ios::binary | std::ios::ate);
+            std::ifstream file(Xenu::PathFromUtf8(r.b.path), std::ios::binary | std::ios::ate);
             std::vector<uint8_t> bytes;
             if (file)
             {
@@ -348,7 +349,7 @@ private:
 
         auto t0 = std::chrono::steady_clock::now();
         std::error_code ec;
-        std::filesystem::path target(r.b.path);
+        std::filesystem::path target = Xenu::PathFromUtf8(r.b.path);
 
         // A large region whose file is already whole on disk gets only the
         // chunks that changed rewritten, in place: a 64DD disk is ~70 MB and a
@@ -406,7 +407,7 @@ private:
             std::ofstream file(temp, std::ios::binary | std::ios::trunc);
             if (!file)
             {
-                Note(2, Name(r) + ": cannot write " + temp.string());
+                Note(2, Name(r) + ": cannot write " + Xenu::PathToUtf8(temp));
                 return;
             }
             file.write(reinterpret_cast<const char*>(window), static_cast<std::streamsize>(len));
@@ -415,7 +416,7 @@ private:
             {
                 // The shadow is deliberately NOT updated: the next check sees
                 // the same dirty bytes and tries again.
-                Note(2, Name(r) + ": short write to " + temp.string() + "; will retry on the next flush");
+                Note(2, Name(r) + ": short write to " + Xenu::PathToUtf8(temp) + "; will retry on the next flush");
                 return;
             }
         }

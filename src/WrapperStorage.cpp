@@ -1,4 +1,5 @@
 #include "Wrapper.hpp"
+#include "Utf8Path.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -76,9 +77,9 @@ void Wrapper::LoadSramFromSource()
         std::memcpy(sram, m_sram_pending.ptr(), n);
         Log("SRAM: applied " + std::to_string(n) + " injected bytes (netplay)");
     }
-    else if (!m_sram_path.empty() && std::filesystem::is_regular_file(m_sram_path))
+    else if (!m_sram_path.empty() && std::filesystem::is_regular_file(Xenu::PathFromUtf8(m_sram_path)))
     {
-        std::ifstream file(m_sram_path, std::ios::binary | std::ios::ate);
+        std::ifstream file(Xenu::PathFromUtf8(m_sram_path), std::ios::binary | std::ios::ate);
         if (file)
         {
             size_t file_size = static_cast<size_t>(file.tellg());
@@ -138,10 +139,10 @@ void Wrapper::FlushSramIfDirty(bool final_flush)
     }
 
     std::error_code ec;
-    std::filesystem::create_directories(std::filesystem::path(m_sram_path).parent_path(), ec);
+    std::filesystem::create_directories(Xenu::PathFromUtf8(m_sram_path).parent_path(), ec);
     if (ec)
         LogWarning("SRAM: cannot create directory for " + m_sram_path + " - " + ec.message());
-    std::ofstream file(m_sram_path, std::ios::binary | std::ios::trunc);
+    std::ofstream file(Xenu::PathFromUtf8(m_sram_path), std::ios::binary | std::ios::trunc);
     if (!file)
     {
         LogError("SRAM: cannot write " + m_sram_path);
@@ -235,14 +236,14 @@ void Wrapper::FlushPackIfDirty(bool final_flush)
     }
 
     std::error_code ec;
-    std::filesystem::path target(m_pack_path);
+    std::filesystem::path target = Xenu::PathFromUtf8(m_pack_path);
     std::filesystem::path tmp = target;
     tmp += ".part";
     {
         std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
         if (!file)
         {
-            LogError("Pack: cannot write " + tmp.string());
+            LogError("Pack: cannot write " + Xenu::PathToUtf8(tmp));
             return;
         }
         file.write(static_cast<const char*>(pack), size);
@@ -250,7 +251,7 @@ void Wrapper::FlushPackIfDirty(bool final_flush)
         {
             file.close();
             std::filesystem::remove(tmp, ec);
-            LogError("Pack: short write to " + tmp.string());
+            LogError("Pack: short write to " + Xenu::PathToUtf8(tmp));
             return;
         }
     }
@@ -319,9 +320,9 @@ void Wrapper::LoadSramBFromSource()
     if (!m_sram_b_path.empty())
     {
         Log("SRAM B: watching " + std::to_string(size) + " bytes for " + m_sram_b_path);
-        if (std::filesystem::is_regular_file(m_sram_b_path))
+        if (std::filesystem::is_regular_file(Xenu::PathFromUtf8(m_sram_b_path)))
         {
-            std::ifstream file(m_sram_b_path, std::ios::binary | std::ios::ate);
+            std::ifstream file(Xenu::PathFromUtf8(m_sram_b_path), std::ios::binary | std::ios::ate);
             if (file)
             {
                 size_t file_size = static_cast<size_t>(file.tellg());
@@ -375,10 +376,10 @@ void Wrapper::FlushSramBIfDirty(bool final_flush)
     }
 
     std::error_code ec;
-    std::filesystem::create_directories(std::filesystem::path(m_sram_b_path).parent_path(), ec);
+    std::filesystem::create_directories(Xenu::PathFromUtf8(m_sram_b_path).parent_path(), ec);
     if (ec)
         LogWarning("SRAM B: cannot create directory for " + m_sram_b_path + " - " + ec.message());
-    std::ofstream file(m_sram_b_path, std::ios::binary | std::ios::trunc);
+    std::ofstream file(Xenu::PathFromUtf8(m_sram_b_path), std::ios::binary | std::ios::trunc);
     if (!file)
     {
         LogError("SRAM B: cannot write " + m_sram_b_path);
@@ -437,9 +438,9 @@ void Wrapper::LoadRtcFromSource()
     if (rtc == nullptr || size == 0)
         return;
 
-    if (std::filesystem::is_regular_file(m_rtc_path))
+    if (std::filesystem::is_regular_file(Xenu::PathFromUtf8(m_rtc_path)))
     {
-        std::ifstream file(m_rtc_path, std::ios::binary | std::ios::ate);
+        std::ifstream file(Xenu::PathFromUtf8(m_rtc_path), std::ios::binary | std::ios::ate);
         const size_t file_size = file ? static_cast<size_t>(file.tellg()) : 0;
         std::vector<uint8_t> bytes(size);
         if (!file)
@@ -487,8 +488,8 @@ void Wrapper::FlushRtcIfDirty(bool final_flush)
         return;
 
     std::error_code ec;
-    std::filesystem::create_directories(std::filesystem::path(m_rtc_path).parent_path(), ec);
-    std::ofstream file(m_rtc_path, std::ios::binary | std::ios::trunc);
+    std::filesystem::create_directories(Xenu::PathFromUtf8(m_rtc_path).parent_path(), ec);
+    std::ofstream file(Xenu::PathFromUtf8(m_rtc_path), std::ios::binary | std::ios::trunc);
     if (!file)
     {
         LogError("RTC: cannot write " + m_rtc_path);
@@ -684,7 +685,7 @@ void Wrapper::LoadSramRegion(int index)
     std::vector<uint8_t> bytes;
     if (std::filesystem::is_regular_file(r.path))
     {
-        std::ifstream file(r.path, std::ios::binary | std::ios::ate);
+        std::ifstream file(Xenu::PathFromUtf8(r.path), std::ios::binary | std::ios::ate);
         if (file)
         {
             std::streamsize on_disk = file.tellg();
@@ -742,11 +743,11 @@ void Wrapper::FlushSramRegionIfDirty(int index, bool final_flush)
     }
 
     std::error_code ec;
-    std::filesystem::create_directories(std::filesystem::path(r.path).parent_path(), ec);
+    std::filesystem::create_directories(Xenu::PathFromUtf8(r.path).parent_path(), ec);
     if (ec)
         LogWarning("PAK " + std::to_string(index) + ": cannot create directory for " + r.path +
                    " - " + ec.message());
-    std::ofstream file(r.path, std::ios::binary | std::ios::trunc);
+    std::ofstream file(Xenu::PathFromUtf8(r.path), std::ios::binary | std::ios::trunc);
     if (!file)
     {
         LogError("PAK " + std::to_string(index) + ": cannot write " + r.path);
@@ -804,7 +805,7 @@ void Wrapper::SetTransferPak(int port, const godot::String& rom_path, const godo
     if (!ram.empty())
     {
         std::error_code ec;
-        std::filesystem::create_directories(std::filesystem::path(ram).parent_path(), ec);
+        std::filesystem::create_directories(Xenu::PathFromUtf8(ram).parent_path(), ec);
         if (ec)
             LogError("Transfer Pak: cannot create save directory for " + ram);
     }

@@ -58,6 +58,8 @@ TESTS = {
     # Header-only: Wrapper drives it, but every decision about which memory a
     # save region reads and what it writes is in SaveRegions.hpp.
     "save_regions_test.cpp": [],
+    # Header-only: every string a path is made from, or made into, is UTF-8.
+    "utf8_path_test.cpp": [],
 }
 
 INCLUDES = [

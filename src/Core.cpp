@@ -1,4 +1,5 @@
 #include "Core.hpp"
+#include "Utf8Path.hpp"
 
 #include "Wrapper.hpp"
 #include "CallbackTrampolines.hpp"
@@ -64,13 +65,13 @@ bool Core::Load(CallbackTrampolines* trampolines)
         return false;
     }
 
-    if (!std::filesystem::is_regular_file(m_path))
+    if (!std::filesystem::is_regular_file(Xenu::PathFromUtf8(m_path)))
     {
         LogError("Core not found: " + m_path);
         return false;
     }
 
-    std::string name = std::filesystem::path(m_path).filename().replace_extension("").string();
+    std::string name = Xenu::PathToUtf8(Xenu::PathFromUtf8(m_path).filename().replace_extension(""));
     // Longest first: stripping "_libretro" off an Android name would leave "_android"
     // behind. Both are tried on every platform because the "_android" infix is a
     // convention, not a rule (azahar ships as "azahar_libretro.so" on Android), and
@@ -87,8 +88,8 @@ bool Core::Load(CallbackTrampolines* trampolines)
     }
     m_name = name;
 
-    std::string extension = std::filesystem::path(m_path).extension().string();
-    const std::filesystem::path temp_dir = Wrapper::GetCurrentThreadWrapper()->GetTempDirectory();
+    std::string extension = Xenu::PathToUtf8(Xenu::PathFromUtf8(m_path).extension());
+    const std::filesystem::path temp_dir = Xenu::PathFromUtf8(Wrapper::GetCurrentThreadWrapper()->GetTempDirectory());
 
     // Unload() removes this run's copy, but a process that dies with a core loaded
     // (a wedged core, a force-stop) leaves it behind for good — 246 MB a time for
@@ -110,13 +111,13 @@ bool Core::Load(CallbackTrampolines* trampolines)
     std::error_code sweep_ec;
     for (const auto& entry : std::filesystem::directory_iterator(temp_dir, sweep_ec))
     {
-        if (!entry.is_regular_file() || entry.path().extension() != extension)
+        if (!entry.is_regular_file() || entry.path().extension() != Xenu::PathFromUtf8(extension))
             continue;
         std::error_code rm_ec;
         std::filesystem::remove(entry.path(), rm_ec);
     }
 
-    std::filesystem::path temp_path = temp_dir / (name + GenerateHex(10) + extension);
+    std::filesystem::path temp_path = temp_dir / Xenu::PathFromUtf8(name + GenerateHex(10) + extension);
     // error_code overload: the throwing overload would abort the emulation thread
     // (no try/catch around the raw std::thread) on any copy failure.
     std::error_code copy_ec;
@@ -128,11 +129,11 @@ bool Core::Load(CallbackTrampolines* trampolines)
     // 231 MB of DWARF, moved in and out again on every single power-on. A slow
     // console start is worth blaming on the core only after reading this line.
     std::error_code size_ec;
-    const auto source_bytes = std::filesystem::file_size(m_path, size_ec);
+    const auto source_bytes = std::filesystem::file_size(Xenu::PathFromUtf8(m_path), size_ec);
     const auto copy_started = std::chrono::steady_clock::now();
-    if (!std::filesystem::copy_file(m_path, temp_path, std::filesystem::copy_options::overwrite_existing, copy_ec) || copy_ec)
+    if (!std::filesystem::copy_file(Xenu::PathFromUtf8(m_path), temp_path, std::filesystem::copy_options::overwrite_existing, copy_ec) || copy_ec)
     {
-        LogError("Failed to copy core file: " + m_path + " to " + temp_path.string() + " - " + copy_ec.message());
+        LogError("Failed to copy core file: " + m_path + " to " + Xenu::PathToUtf8(temp_path) + " - " + copy_ec.message());
         // copy_file is permitted to leave a partial destination on failure.
         std::error_code remove_ec;
         std::filesystem::remove(temp_path, remove_ec);
@@ -150,7 +151,7 @@ bool Core::Load(CallbackTrampolines* trampolines)
         copy_ms > 0.0 ? copy_mib * 1000.0 / copy_ms : 0.0);
     Log(std::string(copy_report));
 
-    m_temporary_path = temp_path.string();
+    m_temporary_path = Xenu::PathToUtf8(temp_path);
     m_path = m_temporary_path;
     std::replace(m_path.begin(), m_path.end(), '\\', '/');
     m_temporary_path = m_path;
@@ -248,7 +249,7 @@ void Core::Unload()
         // Unlinking a mapped .so is fine; Windows refuses a mapped DLL, and a later
         // sweep takes it once the process has gone.
         std::error_code remove_ec;
-        if (!std::filesystem::remove(m_temporary_path, remove_ec) && remove_ec && !keep_loaded)
+        if (!std::filesystem::remove(Xenu::PathFromUtf8(m_temporary_path), remove_ec) && remove_ec && !keep_loaded)
             LogError("Failed to remove temporary core file: " + m_temporary_path + " - " + remove_ec.message());
         m_temporary_path.clear();
     }
