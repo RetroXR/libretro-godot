@@ -75,6 +75,21 @@ void InputHandler::LatchMouseDeltas(int64_t frame)
         m_mouse_latched_y[port] = dy;
         dy = 0;
     }
+    for (auto& [port, n] : m_mouse_wheel_pending)
+    {
+        uint32_t bit = 0;
+        if (n < 0)
+        {
+            bit = 1u << RETRO_DEVICE_ID_MOUSE_WHEELUP;
+            ++n;
+        }
+        else if (n > 0)
+        {
+            bit = 1u << RETRO_DEVICE_ID_MOUSE_WHEELDOWN;
+            --n;
+        }
+        m_mouse_wheel_latched[port] = bit;
+    }
 }
 
 int16_t InputHandler::StateCallback(uint32_t port, uint32_t device, uint32_t index, uint32_t id)
@@ -211,7 +226,15 @@ void InputHandler::SetMousePosition(uint32_t port, int16_t x, int16_t y)
 void InputHandler::SetMouseButtons(uint32_t port, uint32_t buttons)
 {
     std::lock_guard<std::recursive_mutex> lock(m_state_mutex);
-    m_mouse_buttons[port] = buttons;
+    // A wheel bit is one notch, not a held button: a core that steps on every
+    // frame the bit is set (Genesis Plus GX's Pico pages) takes exactly one.
+    constexpr uint32_t up = 1u << RETRO_DEVICE_ID_MOUSE_WHEELUP;
+    constexpr uint32_t down = 1u << RETRO_DEVICE_ID_MOUSE_WHEELDOWN;
+    if (buttons & up)
+        --m_mouse_wheel_pending[port];
+    if (buttons & down)
+        ++m_mouse_wheel_pending[port];
+    m_mouse_buttons[port] = buttons & ~(up | down);
 }
 uint16_t InputHandler::GetMouseX(uint32_t port)
 {
@@ -677,7 +700,7 @@ int16_t InputHandler::ProcessMouseDevice(uint32_t port, uint32_t id)
     case RETRO_DEVICE_ID_MOUSE_Y:
         return m_mouse_latched_y[port];
     default:
-        return ButtonFromMask(m_mouse_buttons[port], id);
+        return ButtonFromMask(m_mouse_buttons[port] | m_mouse_wheel_latched[port], id);
     }
 }
 

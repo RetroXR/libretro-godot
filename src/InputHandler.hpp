@@ -223,6 +223,10 @@ private:
     std::unordered_map<uint32_t, int16_t> m_mouse_latched_y;
     int64_t m_mouse_latch_frame = -1;
     std::unordered_map<uint32_t, uint32_t> m_mouse_buttons;
+    // Wheel notches waiting (up negative, down positive), and the one the core
+    // sees this frame: a notch is an event, so it lasts exactly one frame.
+    std::unordered_map<uint32_t, int32_t> m_mouse_wheel_pending;
+    std::unordered_map<uint32_t, uint32_t> m_mouse_wheel_latched;
 
     std::array<std::bitset<RETROK_LAST>, 4> m_key_state{};
 
