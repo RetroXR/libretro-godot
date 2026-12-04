@@ -24,6 +24,7 @@
 
 #ifdef __APPLE__
 #include <vulkan/vulkan_metal.h>
+#include <dlfcn.h>
 #include "MacMetalLayer.hpp"
 #endif
 
@@ -310,6 +311,38 @@ static VkDevice s_CreateDeviceWrapper(VkPhysicalDevice gpu, void* /*opaque*/, co
 }
 
 // ---------------------------------------------------------------------------
+// The loader's entry points, as values
+// ---------------------------------------------------------------------------
+
+// On macOS this library binds its vk* symbols to whatever the executable exports
+// (-undefined dynamic_lookup: Godot embeds MoltenVK). A CALL binds lazily, but taking
+// a function's ADDRESS binds at load, so a Godot that exports no Vulkan (4.8 RC 1's
+// official macOS editor: "symbol not found in flat namespace '_vkGetDeviceProcAddr'")
+// refused to load the whole extension. So the two entry points passed on as values
+// are looked up at run time there; elsewhere they are the linked loader's own.
+static PFN_vkGetInstanceProcAddr LoaderGetInstanceProcAddr()
+{
+#ifdef __APPLE__
+    static PFN_vkGetInstanceProcAddr s_gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+        dlsym(RTLD_DEFAULT, "vkGetInstanceProcAddr"));
+    return s_gipa;
+#else
+    return vkGetInstanceProcAddr;
+#endif
+}
+
+static PFN_vkGetDeviceProcAddr LoaderGetDeviceProcAddr(VkInstance instance)
+{
+#ifdef __APPLE__
+    PFN_vkGetInstanceProcAddr gipa = LoaderGetInstanceProcAddr();
+    return gipa ? reinterpret_cast<PFN_vkGetDeviceProcAddr>(gipa(instance, "vkGetDeviceProcAddr")) : nullptr;
+#else
+    (void)instance;
+    return vkGetDeviceProcAddr;
+#endif
+}
+
+// ---------------------------------------------------------------------------
 // Init
 // ---------------------------------------------------------------------------
 
@@ -320,6 +353,15 @@ bool VulkanContext::Init(retro_hw_render_context_negotiation_interface_vulkan* n
     m_frame_w = frame_w > 0 ? frame_w : 640;
     m_frame_h = frame_h > 0 ? frame_h : 480;
 
+    // Every vk* call below goes through the same symbols, so with no loader there is
+    // nothing to call: refuse here, before the first one would jump to nowhere.
+    if (!LoaderGetInstanceProcAddr())
+    {
+        LogError("VulkanContext: this Godot exports no Vulkan loader (vkGetInstanceProcAddr); "
+                 "a Vulkan core cannot run here");
+        return false;
+    }
+
     // ---- Create VkInstance ----
     // If the core supplies v2 negotiation with create_instance, let it drive instance creation.
     if (neg && neg->interface_version >= 2 && neg->create_instance)
@@ -328,7 +370,7 @@ bool VulkanContext::Init(retro_hw_render_context_negotiation_interface_vulkan* n
             (neg->get_application_info) ? neg->get_application_info() : nullptr;
 
         m_negotiation_engaged = true;
-        m_instance = neg->create_instance(vkGetInstanceProcAddr, app_info,
+        m_instance = neg->create_instance(LoaderGetInstanceProcAddr(), app_info,
                                           s_CreateInstanceWrapper, this);
 
         if (!m_instance)
@@ -704,7 +746,7 @@ bool VulkanContext::Init(retro_hw_render_context_negotiation_interface_vulkan* n
             m_negotiation_engaged   = true;
             device_from_negotiation = neg->create_device2(
                 &vk_ctx, m_instance, m_gpu, m_surface,
-                vkGetInstanceProcAddr, s_CreateDeviceWrapper, this);
+                LoaderGetInstanceProcAddr(), s_CreateDeviceWrapper, this);
 
             if (!device_from_negotiation)
                 LogWarning("VulkanContext: create_device2 failed; using self-created device");
@@ -742,7 +784,7 @@ bool VulkanContext::Init(retro_hw_render_context_negotiation_interface_vulkan* n
             m_negotiation_engaged   = true;
             device_from_negotiation = neg->create_device(
                 &vk_ctx, m_instance, m_gpu, m_surface,
-                vkGetInstanceProcAddr,
+                LoaderGetInstanceProcAddr(),
                 device_extensions.data(), static_cast<unsigned>(device_extensions.size()),
                 nullptr, 0,
                 &required_features);
@@ -757,7 +799,7 @@ bool VulkanContext::Init(retro_hw_render_context_negotiation_interface_vulkan* n
                 vk_ctx = {};
                 device_from_negotiation = neg->create_device(
                     &vk_ctx, m_instance, m_gpu, m_surface,
-                    vkGetInstanceProcAddr,
+                    LoaderGetInstanceProcAddr(),
                     device_extensions.data(), static_cast<unsigned>(device_extensions.size()),
                     nullptr, 0,
                     &required_features);
@@ -897,8 +939,8 @@ bool VulkanContext::Init(retro_hw_render_context_negotiation_interface_vulkan* n
     m_interface.instance             = m_instance;
     m_interface.gpu                  = m_gpu;
     m_interface.device               = m_device;
-    m_interface.get_device_proc_addr   = vkGetDeviceProcAddr;
-    m_interface.get_instance_proc_addr = vkGetInstanceProcAddr;
+    m_interface.get_device_proc_addr   = LoaderGetDeviceProcAddr(m_instance);
+    m_interface.get_instance_proc_addr = LoaderGetInstanceProcAddr();
     m_interface.queue                = m_queue;
     m_interface.queue_index          = m_queue_family;
     m_interface.set_image            = s_SetImage;
