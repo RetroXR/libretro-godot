@@ -28,6 +28,130 @@
 #include "MacMetalLayer.hpp"
 #endif
 
+#ifdef __APPLE__
+// macOS: every Vulkan function is looked up at RUN TIME through a table, never linked.
+// The library links with -undefined dynamic_lookup, and a vk* symbol the executable does
+// not export failed the whole dlopen at load (4.8 RC 1's official macOS editor exports
+// none: "symbol not found in flat namespace '_vkGetDeviceProcAddr'", then
+// '_vkAllocateCommandBuffers'), taking every Libretro class with it. Global commands come
+// from vkGetInstanceProcAddr(nullptr, ...), the rest from the instance once one exists
+// (LoadInstance, right after it is created). The names below are #defined onto the table,
+// so the code that calls them is the same on every platform.
+#define RXR_VK_GLOBAL(X) \
+    X(vkCreateInstance) \
+    X(vkEnumerateInstanceExtensionProperties)
+#define RXR_VK_INSTANCE(X) \
+    X(vkAllocateCommandBuffers) \
+    X(vkAllocateMemory) \
+    X(vkBeginCommandBuffer) \
+    X(vkBindBufferMemory) \
+    X(vkCmdCopyImageToBuffer) \
+    X(vkCmdPipelineBarrier) \
+    X(vkCreateBuffer) \
+    X(vkCreateCommandPool) \
+    X(vkCreateDevice) \
+    X(vkCreateFence) \
+    X(vkDestroyBuffer) \
+    X(vkDestroyCommandPool) \
+    X(vkDestroyDevice) \
+    X(vkDestroyFence) \
+    X(vkDestroyInstance) \
+    X(vkDestroySurfaceKHR) \
+    X(vkDeviceWaitIdle) \
+    X(vkEndCommandBuffer) \
+    X(vkEnumerateDeviceExtensionProperties) \
+    X(vkEnumeratePhysicalDevices) \
+    X(vkFreeMemory) \
+    X(vkGetBufferMemoryRequirements) \
+    X(vkGetDeviceProcAddr) \
+    X(vkGetDeviceQueue) \
+    X(vkGetPhysicalDeviceMemoryProperties) \
+    X(vkGetPhysicalDeviceProperties) \
+    X(vkGetPhysicalDeviceQueueFamilyProperties) \
+    X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR) \
+    X(vkGetPhysicalDeviceSurfaceSupportKHR) \
+    X(vkMapMemory) \
+    X(vkQueueSubmit) \
+    X(vkResetCommandBuffer) \
+    X(vkResetFences) \
+    X(vkUnmapMemory) \
+    X(vkWaitForFences)
+namespace Xenu::AppleVk
+{
+#define RXR_VK_DECLARE(fn) inline PFN_##fn fn = nullptr;
+RXR_VK_GLOBAL(RXR_VK_DECLARE)
+RXR_VK_INSTANCE(RXR_VK_DECLARE)
+#undef RXR_VK_DECLARE
+inline PFN_vkGetInstanceProcAddr gipa = nullptr;
+
+// The loader's own entry point and the global commands; false with no Vulkan in the process.
+inline bool LoadGlobal()
+{
+    static const bool s_loaded = []
+    {
+        gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(RTLD_DEFAULT, "vkGetInstanceProcAddr"));
+        if (!gipa)
+            return false;
+#define RXR_VK_LOAD(fn) fn = reinterpret_cast<PFN_##fn>(gipa(nullptr, #fn));
+        RXR_VK_GLOBAL(RXR_VK_LOAD)
+#undef RXR_VK_LOAD
+        return true;
+    }();
+    return s_loaded;
+}
+
+// Instance and device commands, through an instance (the loader's trampolines dispatch on
+// the handle, so one table serves every instance and device this process makes).
+inline void LoadInstance(VkInstance instance)
+{
+    if (!gipa || instance == VK_NULL_HANDLE)
+        return;
+#define RXR_VK_LOAD(fn) if (PFN_##fn p = reinterpret_cast<PFN_##fn>(gipa(instance, #fn))) fn = p;
+    RXR_VK_INSTANCE(RXR_VK_LOAD)
+#undef RXR_VK_LOAD
+}
+} // namespace Xenu::AppleVk
+
+#define vkCreateInstance ::Xenu::AppleVk::vkCreateInstance
+#define vkEnumerateInstanceExtensionProperties ::Xenu::AppleVk::vkEnumerateInstanceExtensionProperties
+#define vkAllocateCommandBuffers ::Xenu::AppleVk::vkAllocateCommandBuffers
+#define vkAllocateMemory ::Xenu::AppleVk::vkAllocateMemory
+#define vkBeginCommandBuffer ::Xenu::AppleVk::vkBeginCommandBuffer
+#define vkBindBufferMemory ::Xenu::AppleVk::vkBindBufferMemory
+#define vkCmdCopyImageToBuffer ::Xenu::AppleVk::vkCmdCopyImageToBuffer
+#define vkCmdPipelineBarrier ::Xenu::AppleVk::vkCmdPipelineBarrier
+#define vkCreateBuffer ::Xenu::AppleVk::vkCreateBuffer
+#define vkCreateCommandPool ::Xenu::AppleVk::vkCreateCommandPool
+#define vkCreateDevice ::Xenu::AppleVk::vkCreateDevice
+#define vkCreateFence ::Xenu::AppleVk::vkCreateFence
+#define vkDestroyBuffer ::Xenu::AppleVk::vkDestroyBuffer
+#define vkDestroyCommandPool ::Xenu::AppleVk::vkDestroyCommandPool
+#define vkDestroyDevice ::Xenu::AppleVk::vkDestroyDevice
+#define vkDestroyFence ::Xenu::AppleVk::vkDestroyFence
+#define vkDestroyInstance ::Xenu::AppleVk::vkDestroyInstance
+#define vkDestroySurfaceKHR ::Xenu::AppleVk::vkDestroySurfaceKHR
+#define vkDeviceWaitIdle ::Xenu::AppleVk::vkDeviceWaitIdle
+#define vkEndCommandBuffer ::Xenu::AppleVk::vkEndCommandBuffer
+#define vkEnumerateDeviceExtensionProperties ::Xenu::AppleVk::vkEnumerateDeviceExtensionProperties
+#define vkEnumeratePhysicalDevices ::Xenu::AppleVk::vkEnumeratePhysicalDevices
+#define vkFreeMemory ::Xenu::AppleVk::vkFreeMemory
+#define vkGetBufferMemoryRequirements ::Xenu::AppleVk::vkGetBufferMemoryRequirements
+#define vkGetDeviceProcAddr ::Xenu::AppleVk::vkGetDeviceProcAddr
+#define vkGetDeviceQueue ::Xenu::AppleVk::vkGetDeviceQueue
+#define vkGetPhysicalDeviceMemoryProperties ::Xenu::AppleVk::vkGetPhysicalDeviceMemoryProperties
+#define vkGetPhysicalDeviceProperties ::Xenu::AppleVk::vkGetPhysicalDeviceProperties
+#define vkGetPhysicalDeviceQueueFamilyProperties ::Xenu::AppleVk::vkGetPhysicalDeviceQueueFamilyProperties
+#define vkGetPhysicalDeviceSurfaceCapabilitiesKHR ::Xenu::AppleVk::vkGetPhysicalDeviceSurfaceCapabilitiesKHR
+#define vkGetPhysicalDeviceSurfaceSupportKHR ::Xenu::AppleVk::vkGetPhysicalDeviceSurfaceSupportKHR
+#define vkMapMemory ::Xenu::AppleVk::vkMapMemory
+#define vkQueueSubmit ::Xenu::AppleVk::vkQueueSubmit
+#define vkResetCommandBuffer ::Xenu::AppleVk::vkResetCommandBuffer
+#define vkResetFences ::Xenu::AppleVk::vkResetFences
+#define vkUnmapMemory ::Xenu::AppleVk::vkUnmapMemory
+#define vkWaitForFences ::Xenu::AppleVk::vkWaitForFences
+#define vkGetInstanceProcAddr ::Xenu::AppleVk::gipa
+#endif
+
 // Flip this to 1 and rebuild to opt back into Vulkan validation. Off by
 // default: the editor process is always debug-tagged, so OS::is_debug_build()
 // below cannot tell "editor Play" apart from "real debug testing", and gating
@@ -314,18 +438,12 @@ static VkDevice s_CreateDeviceWrapper(VkPhysicalDevice gpu, void* /*opaque*/, co
 // The loader's entry points, as values
 // ---------------------------------------------------------------------------
 
-// On macOS this library binds its vk* symbols to whatever the executable exports
-// (-undefined dynamic_lookup: Godot embeds MoltenVK). A CALL binds lazily, but taking
-// a function's ADDRESS binds at load, so a Godot that exports no Vulkan (4.8 RC 1's
-// official macOS editor: "symbol not found in flat namespace '_vkGetDeviceProcAddr'")
-// refused to load the whole extension. So the two entry points passed on as values
-// are looked up at run time there; elsewhere they are the linked loader's own.
+// The loader's entry points, handed to a core as values: on macOS from the run-time
+// table above (AppleVk), elsewhere the linked loader's own.
 static PFN_vkGetInstanceProcAddr LoaderGetInstanceProcAddr()
 {
 #ifdef __APPLE__
-    static PFN_vkGetInstanceProcAddr s_gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
-        dlsym(RTLD_DEFAULT, "vkGetInstanceProcAddr"));
-    return s_gipa;
+    return AppleVk::LoadGlobal() ? AppleVk::gipa : nullptr;
 #else
     return vkGetInstanceProcAddr;
 #endif
@@ -489,6 +607,9 @@ bool VulkanContext::Init(retro_hw_render_context_negotiation_interface_vulkan* n
         }
     }
 
+#ifdef __APPLE__
+    AppleVk::LoadInstance(m_instance);
+#endif
     LogOK("VulkanContext: VkInstance created.");
 
     // ---- Set up validation debug messenger (debug builds only, see above) ----
