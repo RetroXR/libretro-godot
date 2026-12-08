@@ -801,6 +801,25 @@ bool EnvironmentHandler::ReplaceDiskImage(uint32_t index, const std::string& pat
     // Disc cores are need_fullpath, so a path-only game info suffices (this is
     // what RetroArch's "Load New Disc" sends for such cores).
     retro_game_info info = { path.c_str(), nullptr, 0, nullptr };
+    // A machine started with no disk (from a cartridge, a tape, or nothing) has an
+    // empty image list, and a core refuses to replace an index it does not have:
+    // add the slot first, as RetroArch's "Append Disc" does.
+    const uint32_t count = GetDiskImageCount();
+    if (index >= count)
+    {
+        const retro_add_image_index_t add = m_disk_control_ext_callback.add_image_index
+            ? m_disk_control_ext_callback.add_image_index
+            : m_disk_control_callback.add_image_index;
+        if (!add || !add())
+        {
+            LogWarning("Disk control: no image " + std::to_string(index) + " of " + std::to_string(count) +
+                       " and the core added none for " + path);
+            return false;
+        }
+        index = GetDiskImageCount() - 1;
+        Log("Disk control: added image " + std::to_string(index) + " (the list had " +
+            std::to_string(count) + ")");
+    }
     bool ok = false;
     if (m_disk_control_ext_callback.replace_image_index)
         ok = m_disk_control_ext_callback.replace_image_index(index, &info);
