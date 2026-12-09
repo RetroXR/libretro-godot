@@ -615,6 +615,11 @@ void Libretro::ReplaceDiskImage(int64_t index, const godot::String& path)
     m_wrapper->ReplaceDiskImage(static_cast<uint32_t>(index < 0 ? 0 : index), path);
 }
 
+void Libretro::AttachUnitImage(const godot::String& unit, const godot::String& path)
+{
+    m_wrapper->AttachUnitImage(unit, path);
+}
+
 bool Libretro::SetNfcTag(const godot::String& path)
 {
     return m_wrapper->SetNfcTag(path);
@@ -1069,6 +1074,7 @@ void Libretro::_bind_methods()
     ClassDB::bind_method(D_METHOD("RequestDiskInfo"), &Libretro::RequestDiskInfo);
     ClassDB::bind_method(D_METHOD("SetDiskEjectState", "ejected"), &Libretro::SetDiskEjectState);
     ClassDB::bind_method(D_METHOD("ReplaceDiskImage", "index", "path"), &Libretro::ReplaceDiskImage);
+    ClassDB::bind_method(D_METHOD("AttachUnitImage", "unit", "path"), &Libretro::AttachUnitImage);
     ClassDB::bind_method(D_METHOD("SetNfcTag", "path"), &Libretro::SetNfcTag);
     ClassDB::bind_method(D_METHOD("ClearNfcTag"), &Libretro::ClearNfcTag);
     ClassDB::bind_method(D_METHOD("IsNfcScanning"), &Libretro::IsNfcScanning);

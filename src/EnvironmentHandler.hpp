@@ -41,6 +41,13 @@ public:
     bool SetDiskEjected(bool ejected);
     bool SetDiskImageIndex(uint32_t index);
     bool ReplaceDiskImage(uint32_t index, const std::string& path);
+    // A unit beside the machine with its own drive (a C64's 1541, its Datasette):
+    // `unit` keeps an image slot of its own in the core's list, so putting its
+    // medium in -- or taking it out, with an empty `path` -- never ejects the image
+    // the machine booted from (a cartridge in its port stays in). The slot is
+    // appended the first time and reused after; the core routes each image to the
+    // device it belongs on (VICE: a tape to the Datasette, a disk to drive 8).
+    bool AttachUnitImage(const std::string& unit, const std::string& path);
 
     // Accessory media (AccessoryInterface.hpp): the readers a core says it
     // has -- an amiibo's NFC reader, an e-Reader's card slot -- and the calls
@@ -150,6 +157,9 @@ private:
     retro_vfs_interface m_vfs_interface;
     retro_disk_control_callback m_disk_control_callback = {};
     retro_disk_control_ext_callback m_disk_control_ext_callback = {};
+    // AttachUnitImage's slots: unit -> image index. This handler lives for one
+    // run of the core, so a new game starts with none.
+    std::unordered_map<std::string, uint32_t> m_unit_images;
     retro_accessory_interface m_accessory_media = {};
     std::vector<AccessoryReader> m_accessory_readers;
 

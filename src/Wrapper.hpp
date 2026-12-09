@@ -498,6 +498,10 @@ public:
     /// Hand the core a new disc file at image `index` (tray must be open).
     void ReplaceDiskImage(uint32_t index, const godot::String& path);
 
+    /// Put `path` in `unit`'s own image slot (empty: take it out), leaving the
+    /// image the machine booted from where it is.
+    void AttachUnitImage(const godot::String& unit, const godot::String& path);
+
     /// Netplay: schedule a disc op to apply deterministically right before
     /// running confirmed `frame`. op 0 = eject (open tray),
     /// op 1 = replace at `index` with `path` then close the tray.

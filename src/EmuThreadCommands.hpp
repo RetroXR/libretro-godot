@@ -218,6 +218,25 @@ private:
     std::string m_path;
 };
 
+/// Put `path` in a unit's own image slot, or take it out with an empty path
+/// (EnvironmentHandler::AttachUnitImage), then re-emit disk_control_ready.
+class EmuThreadCommandAttachUnitImage : public EmuThreadCommand
+{
+public:
+    EmuThreadCommandAttachUnitImage(std::string unit, std::string path)
+        : m_unit(std::move(unit))
+        , m_path(std::move(path))
+    {
+    }
+
+    void Execute(Wrapper& wrapper) override;
+    void Abandon(Wrapper& wrapper) override;
+
+private:
+    std::string m_unit;
+    std::string m_path;
+};
+
 /// Hand the core a brand-new disc file at image `index`
 /// (replace_image_index, RetroArch's "Load New Disc"), then re-emit
 /// disk_control_ready. The tray must be open; the caller closes it after.

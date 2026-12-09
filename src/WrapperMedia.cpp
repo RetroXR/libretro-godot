@@ -44,6 +44,14 @@ void Wrapper::ReplaceDiskImage(uint32_t index, const godot::String& path)
         std::make_unique<EmuThreadCommandReplaceDisk>(index, std::string(path.utf8().get_data())));
 }
 
+void Wrapper::AttachUnitImage(const godot::String& unit, const godot::String& path)
+{
+    if (!AcceptsEmuCommands())
+        return;
+    m_emu_thread_commands_queue.enqueue(std::make_unique<EmuThreadCommandAttachUnitImage>(
+        std::string(unit.utf8().get_data()), std::string(path.utf8().get_data())));
+}
+
 // ── NFC reader (amiibo) ──────────────────────────────────────────────────────
 
 bool Wrapper::SetNfcTag(const godot::String& path)

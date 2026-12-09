@@ -838,6 +838,40 @@ bool EnvironmentHandler::ReplaceDiskImage(uint32_t index, const std::string& pat
     return ok;
 }
 
+bool EnvironmentHandler::AttachUnitImage(const std::string& unit, const std::string& path)
+{
+    const uint32_t count = GetDiskImageCount();
+    auto it = m_unit_images.find(unit);
+    const bool known = it != m_unit_images.end() && it->second < count;
+    if (path.empty())
+    {
+        if (!known)
+            return true;   // nothing of this unit's is in the core
+        if (!SetDiskImageIndex(it->second))
+            return false;
+        // Open only this unit's slot. A list already open was opened on another
+        // slot, and the core acts only on a change: close it here first.
+        if (GetDiskEjected())
+            SetDiskEjected(false);
+        const bool ok = SetDiskEjected(true);
+        Log("Disk control: " + unit + "'s image " + std::to_string(it->second) + " taken out");
+        return ok;
+    }
+    // ReplaceDiskImage appends a slot for an index past the end.
+    if (!ReplaceDiskImage(known ? it->second : count, path))
+        return false;
+    const uint32_t index = known ? it->second : GetDiskImageCount() - 1;
+    m_unit_images[unit] = index;
+    if (!SetDiskImageIndex(index))
+        return false;
+    // Open and close on this unit's own slot: what the core takes out is this
+    // unit's previous medium (if any), and the new one goes in.
+    SetDiskEjected(true);
+    const bool ok = SetDiskEjected(false);
+    LogOK("Disk control: " + unit + " holds " + path + " (image " + std::to_string(index) + ")");
+    return ok;
+}
+
 bool EnvironmentHandler::GetThrottleState(retro_throttle_state* state)
 {
     if (!state)

@@ -523,6 +523,10 @@ public:
     void SetDiskEjectState(bool ejected);
     /// Hand the core a new disc file at image `index` (tray must be open).
     void ReplaceDiskImage(int64_t index, const godot::String& path);
+    /// Put `path` in `unit`'s own image slot -- a 1541's disk, a Datasette's
+    /// tape -- or take it out with an empty path. The image the machine booted
+    /// from (a cartridge) stays in.
+    void AttachUnitImage(const godot::String& unit, const godot::String& path);
     // ── NFC reader (amiibo) ──────────────────────────────────────────────────
     /// Put the amiibo dump at `path` on this machine's NFC reader, which a core
     /// reads through GET_NFC_INTERFACE. A save the game makes to the figure is

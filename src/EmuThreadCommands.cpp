@@ -214,6 +214,18 @@ void EmuThreadCommandAccessoryMedia::Abandon(Wrapper& wrapper)
     wrapper.AnswerAccessoryMediaDone(m_reader, m_insert, false);
 }
 
+void EmuThreadCommandAttachUnitImage::Execute(Wrapper& wrapper)
+{
+    if (wrapper.m_environment_handler && !wrapper.m_environment_handler->AttachUnitImage(m_unit, m_path))
+        LogWarning("AttachUnitImage refused by core: " + m_unit + " " + m_path);
+    wrapper.EmitDiskInfo();
+}
+
+void EmuThreadCommandAttachUnitImage::Abandon(Wrapper& wrapper)
+{
+    wrapper.AnswerNoDiskInfo();
+}
+
 void EmuThreadCommandReplaceDisk::Execute(Wrapper& wrapper)
 {
     if (wrapper.m_environment_handler)
