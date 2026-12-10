@@ -48,7 +48,12 @@ public:
     // appended the first time and reused after; the core routes each image to the
     // device it belongs on (VICE: a tape to the Datasette, a disk to drive 8).
     // A medium some slot already holds is selected there, not replaced again.
-    bool AttachUnitImage(const std::string& unit, const std::string& path);
+    //
+    // `select_first` (a PC's drives: DOSBox Pure) selects the unit's own slot BEFORE the
+    // image is replaced. A core that unmounts the CURRENT index's drive when an image is
+    // replaced (replace_image_index) would otherwise take out the drive of whichever unit
+    // was attached last: attaching a floppy unmounted the CD beside it.
+    bool AttachUnitImage(const std::string& unit, const std::string& path, bool select_first = false);
     // The slot holding `path`, by what the frontend put there or the core reports
     // (VICE keeps a .nib as the .g64 it converts it to); -1 for none.
     int64_t FindDiskSlot(const std::string& path) const;
