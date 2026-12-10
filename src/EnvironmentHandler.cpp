@@ -842,7 +842,7 @@ bool EnvironmentHandler::ReplaceDiskImage(uint32_t index, const std::string& pat
     return ok;
 }
 
-bool EnvironmentHandler::AttachUnitImage(const std::string& unit, const std::string& path)
+bool EnvironmentHandler::AttachUnitImage(const std::string& unit, const std::string& path, bool select_first)
 {
     const uint32_t count = GetDiskImageCount();
     auto it = m_unit_images.find(unit);
@@ -867,6 +867,32 @@ bool EnvironmentHandler::AttachUnitImage(const std::string& unit, const std::str
     int64_t found = FindDiskSlot(path);
     if (found < 0)
     {
+        if (select_first)
+        {
+            uint32_t target = known ? it->second : count;
+            if (!known)
+            {
+                // A new slot: the core appends it, and it is selected before anything is replaced.
+                const retro_add_image_index_t add = m_disk_control_ext_callback.add_image_index
+                    ? m_disk_control_ext_callback.add_image_index
+                    : m_disk_control_callback.add_image_index;
+                if (!add || !add())
+                {
+                    LogWarning("Disk control: the core added no image slot for " + unit);
+                    return false;
+                }
+                target = GetDiskImageCount() - 1;
+            }
+            // No tray normalising here: closing a list that is "open" on another slot would put that slot's
+            // (taken out) medium back. The core's eject state is per slot for a core that selects like this.
+            if (!SetDiskImageIndex(target) || !ReplaceDiskImage(target, path))
+                return false;
+            m_unit_images[unit] = target;
+            SetDiskEjected(true);
+            const bool ok = SetDiskEjected(false);
+            LogOK("Disk control: " + unit + " holds " + path + " (image " + std::to_string(target) + ", slot selected first)");
+            return ok;
+        }
         // Only the last slot is replaced: VICE frees a slot's path before a dupe check
         // that reads every slot but the last, so replacing an earlier one reads a null
         // path and crashes. An earlier slot of this unit's is left; a new one is added.

@@ -223,9 +223,10 @@ private:
 class EmuThreadCommandAttachUnitImage : public EmuThreadCommand
 {
 public:
-    EmuThreadCommandAttachUnitImage(std::string unit, std::string path)
+    EmuThreadCommandAttachUnitImage(std::string unit, std::string path, bool select_first = false)
         : m_unit(std::move(unit))
         , m_path(std::move(path))
+        , m_select_first(select_first)
     {
     }
 
@@ -235,6 +236,7 @@ public:
 private:
     std::string m_unit;
     std::string m_path;
+    bool m_select_first;
 };
 
 /// Hand the core a brand-new disc file at image `index`

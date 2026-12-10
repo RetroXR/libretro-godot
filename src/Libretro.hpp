@@ -527,6 +527,9 @@ public:
     /// tape -- or take it out with an empty path. The image the machine booted
     /// from (a cartridge) stays in.
     void AttachUnitImage(const godot::String& unit, const godot::String& path);
+    /// AttachUnitImage with the unit's slot selected BEFORE the image is replaced: for a core that
+    /// unmounts the current slot's drive on a replace (DOSBox Pure, a PC's CD beside its floppy).
+    void AttachDriveImage(const godot::String& unit, const godot::String& path);
     // ── NFC reader (amiibo) ──────────────────────────────────────────────────
     /// Put the amiibo dump at `path` on this machine's NFC reader, which a core
     /// reads through GET_NFC_INTERFACE. A save the game makes to the figure is
