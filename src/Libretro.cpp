@@ -809,6 +809,11 @@ void Libretro::NotifyLedState(int32_t led, bool on)
     call_deferred("emit_signal", "led_state", static_cast<int64_t>(led), on);
 }
 
+void Libretro::NotifyCoreShutdown()
+{
+    call_deferred("emit_signal", "core_shutdown");
+}
+
 void Libretro::NotifyContentLoadFailed(const String& reason)
 {
     call_deferred("emit_signal", "content_load_failed", reason);
@@ -1126,6 +1131,10 @@ void Libretro::_bind_methods()
     /// The run never started: the core would not load, the content was
     /// unreadable, or the core refused it. Fires instead of, never alongside,
     /// a successful start -- a listener should power the machine back off.
+    /// The CORE asked to quit (RETRO_ENVIRONMENT_SHUTDOWN): DOSBox Pure after Windows is shut down or a
+    /// game ends with the start menu set to exit. Fires before the teardown; the node is stopped right after.
+    ADD_SIGNAL(MethodInfo("core_shutdown"));
+
     ADD_SIGNAL(MethodInfo("content_load_failed", PropertyInfo(Variant::STRING, "reason")));
 
     ADD_SIGNAL(MethodInfo("options_ready", PropertyInfo(Variant::DICTIONARY, "categories"), PropertyInfo(Variant::DICTIONARY, "definitions"), PropertyInfo(Variant::DICTIONARY, "current_values")));

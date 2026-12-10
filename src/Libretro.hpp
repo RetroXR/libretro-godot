@@ -632,6 +632,7 @@ public:
     /// Without this a refused load raises nothing at all and the machine sits
     /// powered on and black, indistinguishable from a broken core or a dead TV.
     void NotifyContentLoadFailed(const godot::String& reason);
+    void NotifyCoreShutdown();
 
     /// Read a core's option set without starting it, for menus that let the
     /// player set options before launch. Returns a dictionary shaped like the

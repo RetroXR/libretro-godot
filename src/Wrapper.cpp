@@ -1012,6 +1012,11 @@ bool Wrapper::Shutdown()
     // retro_run), and a blocking stop would join the thread from itself. Signal
     // only; _process() finishes the teardown after this thread exits.
     Log("Shutting down from core...");
+    // Say so to the room BEFORE the stop: a frontend that wants the machine switched off when its core
+    // asks to quit (the PC, once Windows is shut down or the game ends) listens for this. Deferred, so it
+    // arrives on the main thread; it carries nothing the teardown could race with.
+    if (Libretro* node = LiveLibretroNode())
+        node->NotifyCoreShutdown();
     StopEmulationThread(false);
     return true;
 }
