@@ -216,7 +216,7 @@ void EmuThreadCommandAccessoryMedia::Abandon(Wrapper& wrapper)
 
 void EmuThreadCommandAttachUnitImage::Execute(Wrapper& wrapper)
 {
-    if (wrapper.m_environment_handler && !wrapper.m_environment_handler->AttachUnitImage(m_unit, m_path))
+    if (wrapper.m_environment_handler && !wrapper.m_environment_handler->AttachUnitImage(m_unit, m_path, m_select_first))
         LogWarning("AttachUnitImage refused by core: " + m_unit + " " + m_path);
     wrapper.EmitDiskInfo();
 }

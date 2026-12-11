@@ -500,7 +500,7 @@ public:
 
     /// Put `path` in `unit`'s own image slot (empty: take it out), leaving the
     /// image the machine booted from where it is.
-    void AttachUnitImage(const godot::String& unit, const godot::String& path);
+    void AttachUnitImage(const godot::String& unit, const godot::String& path, bool select_first = false);
 
     /// Netplay: schedule a disc op to apply deterministically right before
     /// running confirmed `frame`. op 0 = eject (open tray),

@@ -620,6 +620,11 @@ void Libretro::AttachUnitImage(const godot::String& unit, const godot::String& p
     m_wrapper->AttachUnitImage(unit, path);
 }
 
+void Libretro::AttachDriveImage(const godot::String& unit, const godot::String& path)
+{
+    m_wrapper->AttachUnitImage(unit, path, true);
+}
+
 bool Libretro::SetNfcTag(const godot::String& path)
 {
     return m_wrapper->SetNfcTag(path);
@@ -802,6 +807,11 @@ void Libretro::NotifySramFlushed(const String& path, int64_t size, bool final_fl
 void Libretro::NotifyLedState(int32_t led, bool on)
 {
     call_deferred("emit_signal", "led_state", static_cast<int64_t>(led), on);
+}
+
+void Libretro::NotifyCoreShutdown()
+{
+    call_deferred("emit_signal", "core_shutdown");
 }
 
 void Libretro::NotifyContentLoadFailed(const String& reason)
@@ -1075,6 +1085,7 @@ void Libretro::_bind_methods()
     ClassDB::bind_method(D_METHOD("SetDiskEjectState", "ejected"), &Libretro::SetDiskEjectState);
     ClassDB::bind_method(D_METHOD("ReplaceDiskImage", "index", "path"), &Libretro::ReplaceDiskImage);
     ClassDB::bind_method(D_METHOD("AttachUnitImage", "unit", "path"), &Libretro::AttachUnitImage);
+    ClassDB::bind_method(D_METHOD("AttachDriveImage", "unit", "path"), &Libretro::AttachDriveImage);
     ClassDB::bind_method(D_METHOD("SetNfcTag", "path"), &Libretro::SetNfcTag);
     ClassDB::bind_method(D_METHOD("ClearNfcTag"), &Libretro::ClearNfcTag);
     ClassDB::bind_method(D_METHOD("IsNfcScanning"), &Libretro::IsNfcScanning);
@@ -1120,6 +1131,10 @@ void Libretro::_bind_methods()
     /// The run never started: the core would not load, the content was
     /// unreadable, or the core refused it. Fires instead of, never alongside,
     /// a successful start -- a listener should power the machine back off.
+    /// The CORE asked to quit (RETRO_ENVIRONMENT_SHUTDOWN): DOSBox Pure after Windows is shut down or a
+    /// game ends with the start menu set to exit. Fires before the teardown; the node is stopped right after.
+    ADD_SIGNAL(MethodInfo("core_shutdown"));
+
     ADD_SIGNAL(MethodInfo("content_load_failed", PropertyInfo(Variant::STRING, "reason")));
 
     ADD_SIGNAL(MethodInfo("options_ready", PropertyInfo(Variant::DICTIONARY, "categories"), PropertyInfo(Variant::DICTIONARY, "definitions"), PropertyInfo(Variant::DICTIONARY, "current_values")));
