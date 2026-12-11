@@ -47,7 +47,11 @@ public:
     // the machine booted from (a cartridge in its port stays in). The slot is
     // appended the first time and reused after; the core routes each image to the
     // device it belongs on (VICE: a tape to the Datasette, a disk to drive 8).
+    // A medium some slot already holds is selected there, not replaced again.
     bool AttachUnitImage(const std::string& unit, const std::string& path);
+    // The slot holding `path`, by what the frontend put there or the core reports
+    // (VICE keeps a .nib as the .g64 it converts it to); -1 for none.
+    int64_t FindDiskSlot(const std::string& path) const;
 
     // Accessory media (AccessoryInterface.hpp): the readers a core says it
     // has -- an amiibo's NFC reader, an e-Reader's card slot -- and the calls
@@ -160,6 +164,8 @@ private:
     // AttachUnitImage's slots: unit -> image index. This handler lives for one
     // run of the core, so a new game starts with none.
     std::unordered_map<std::string, uint32_t> m_unit_images;
+    // What ReplaceDiskImage put in each slot, as asked (before a core converts it).
+    std::unordered_map<uint32_t, std::string> m_slot_paths;
     retro_accessory_interface m_accessory_media = {};
     std::vector<AccessoryReader> m_accessory_readers;
 

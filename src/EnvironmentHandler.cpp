@@ -11,6 +11,7 @@
 #include "VideoHandler.hpp"
 #include <libretro_vulkan.h>
 
+#include <cctype>
 #include <filesystem>
 #include <mutex>
 #include <unordered_set>
@@ -831,7 +832,10 @@ bool EnvironmentHandler::ReplaceDiskImage(uint32_t index, const std::string& pat
         return false;
     }
     if (ok)
+    {
+        m_slot_paths[index] = path;
         Log("Disk control: image " + std::to_string(index) + " replaced with " + path);
+    }
     else
         LogWarning("Disk control: core refused to replace image " + std::to_string(index) +
                    " with " + path);
@@ -857,10 +861,31 @@ bool EnvironmentHandler::AttachUnitImage(const std::string& unit, const std::str
         Log("Disk control: " + unit + "'s image " + std::to_string(it->second) + " taken out");
         return ok;
     }
-    // ReplaceDiskImage appends a slot for an index past the end.
-    if (!ReplaceDiskImage(known ? it->second : count, path))
-        return false;
-    const uint32_t index = known ? it->second : GetDiskImageCount() - 1;
+    // A medium already in a slot (this unit's disk put back after a tape emptied the
+    // drives, the image the machine booted) is selected there. Replacing it again
+    // would make VICE drop the slot as a duplicate of itself.
+    int64_t found = FindDiskSlot(path);
+    if (found < 0)
+    {
+        // Only the last slot is replaced: VICE frees a slot's path before a dupe check
+        // that reads every slot but the last, so replacing an earlier one reads a null
+        // path and crashes. An earlier slot of this unit's is left; a new one is added.
+        const bool reuse = known && it->second + 1 == count;
+        // ReplaceDiskImage appends a slot for an index past the end.
+        if (!ReplaceDiskImage(reuse ? it->second : count, path))
+            return false;
+        if (reuse)
+            found = it->second;
+        else if (GetDiskImageCount() == count + 1)
+            found = count;
+        else if ((found = FindDiskSlot(path)) < 0)
+        {
+            // The core folded the new slot into one it had and we cannot tell which.
+            LogWarning("Disk control: the core kept no slot of its own for " + path);
+            return false;
+        }
+    }
+    const uint32_t index = uint32_t(found);
     m_unit_images[unit] = index;
     if (!SetDiskImageIndex(index))
         return false;
@@ -870,6 +895,53 @@ bool EnvironmentHandler::AttachUnitImage(const std::string& unit, const std::str
     const bool ok = SetDiskEjected(false);
     LogOK("Disk control: " + unit + " holds " + path + " (image " + std::to_string(index) + ")");
     return ok;
+}
+
+namespace
+{
+std::string NormalizedDiskPath(std::string path)
+{
+    for (char& c : path)
+    {
+        if (c == '\\')
+            c = '/';
+#ifdef _WIN32
+        c = char(std::tolower(static_cast<unsigned char>(c)));
+#endif
+    }
+    return path;
+}
+}
+
+int64_t EnvironmentHandler::FindDiskSlot(const std::string& path) const
+{
+    const std::string want = NormalizedDiskPath(path);
+    // VICE converts a .nib to <temp>/<name>.g64 and reports that path.
+    std::string g64_name;
+    const size_t slash = want.find_last_of('/');
+    const std::string name = slash == std::string::npos ? want : want.substr(slash + 1);
+    const size_t dot = name.find_last_of('.');
+    if (dot != std::string::npos && (name.substr(dot) == ".nib" || name.substr(dot) == ".NIB"))
+        g64_name = "/" + name.substr(0, dot) + ".g64";
+    const uint32_t count = GetDiskImageCount();
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        auto ours = m_slot_paths.find(i);
+        if (ours != m_slot_paths.end() && NormalizedDiskPath(ours->second) == want)
+            return i;
+        if (!m_disk_control_ext_callback.get_image_path)
+            continue;
+        char buffer[4096] = {};
+        if (!m_disk_control_ext_callback.get_image_path(i, buffer, sizeof(buffer)) || !buffer[0])
+            continue;
+        const std::string theirs = NormalizedDiskPath(buffer);
+        if (theirs == want)
+            return i;
+        if (!g64_name.empty() && theirs.size() > g64_name.size()
+                && theirs.compare(theirs.size() - g64_name.size(), g64_name.size(), g64_name) == 0)
+            return i;
+    }
+    return -1;
 }
 
 bool EnvironmentHandler::GetThrottleState(retro_throttle_state* state)
