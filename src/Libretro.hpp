@@ -197,7 +197,7 @@ public:
     /// painted into — the television reads this to put the machine on its glass.
     /// Null before the first frame, and a NEW object whenever the core changes
     /// resolution, so read it per frame instead of caching it.
-    godot::Ref<godot::ImageTexture> GetVideoTexture() const;
+    godot::Ref<godot::Texture2D> GetVideoTexture() const;
 
     /// The shape of that picture, as a Dictionary:
     ///   width, height  the pixels GDScript receives, AFTER the bridge's rotation

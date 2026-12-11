@@ -1,5 +1,9 @@
 #pragma once
 
+#include <godot_cpp/classes/texture2d.hpp>
+
+#include <functional>
+
 #include <godot_cpp/classes/node.hpp>
 #include <godot_cpp/variant/string.hpp>
 #include <godot_cpp/variant/array.hpp>
@@ -105,7 +109,7 @@ public:
     /// must never be destroyed.
     void AbandonThread();
     /// The running core's picture. See VideoHandler::GetTexture.
-    godot::Ref<godot::ImageTexture> GetVideoTexture() const;
+    godot::Ref<godot::Texture2D> GetVideoTexture() const;
     /// The same frame CPU-side. See VideoHandler::GetImage.
     godot::Ref<godot::Image> GetVideoImage() const;
     /// The picture's shape. See VideoHandler::GetGeometry / GetGeometrySerial.
@@ -1188,6 +1192,8 @@ public:
     void EmulationThreadLoop();
     void CreateTexture(godot::Image::Format image_format, godot::PackedByteArray pixel_data, int32_t width, int32_t height, bool flip_y);
     void UpdateTexture(godot::PackedByteArray pixel_data, int32_t width, int32_t height, bool flip_y);
+    /// Run `fn` on the main thread, in order with the frame commands around it.
+    void RunOnMainThread(std::function<void()> fn);
 
     bool Shutdown();
 

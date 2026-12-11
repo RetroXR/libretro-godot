@@ -27,16 +27,25 @@ void VulkanContext::SetImage(const retro_vulkan_image*, uint32_t,
 }
 
 bool VulkanContext::CompleteFrameWithoutReadback(bool, godot::PackedByteArray&,
-                                                 uint32_t&, uint32_t&, VideoTransferStats*)
+                                                 uint32_t&, uint32_t&, VideoTransferStats*, int& out_slot)
 {
+    out_slot = -1;
     return false;
 }
 
 bool VulkanContext::ReadbackToPixels(uint32_t, uint32_t, godot::PackedByteArray&,
-                                     uint32_t&, uint32_t&, VideoTransferStats*)
+                                     uint32_t&, uint32_t&, VideoTransferStats*, int& out_slot)
+{
+    out_slot = -1;
+    return false;
+}
+
+bool VulkanContext::ImportRing(const std::shared_ptr<SharedFrameRing>&, SharedFrameRing::Offer&)
 {
     return false;
 }
+
+void VulkanContext::ReleaseRing() {}
 
 } // namespace Xenu
 

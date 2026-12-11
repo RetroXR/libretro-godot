@@ -20,6 +20,9 @@
 #include "VulkanContext.hpp"
 #include "VideoTransferStats.hpp"
 #include "GlReadback.hpp"
+#include "SharedFrameRing.hpp"
+
+#include <optional>
 #include <godot_cpp/variant/dictionary.hpp>
 
 namespace Xenu
@@ -57,7 +60,11 @@ public:
     /// reader on that thread cannot see a half-swapped texture. The identity changes
     /// whenever the core changes resolution — CreateTexture makes a NEW ImageTexture
     /// — so a caller must re-read it rather than cache it.
-    godot::Ref<godot::ImageTexture> GetTexture() const { return m_texture; }
+    ///
+    /// With a shared frame ring (SharedFrameRing.hpp) this is the ring's
+    /// Texture2DRD holding the newest frame: a different object from frame to
+    /// frame, which callers already allow for by re-reading it.
+    godot::Ref<godot::Texture2D> GetTexture() const;
 
     /// The same frame, CPU-side: the buffer the texture was uploaded FROM, so
     /// reading it costs no GPU readback and stalls no pipeline. Main-thread only
@@ -66,7 +73,15 @@ public:
     /// The emulation thread keeps writing into this Image, so anything that
     /// outlives the current frame — an encode, a worker task — must take a
     /// duplicate() rather than hold the reference.
-    godot::Ref<godot::Image> GetImage() const { return m_image; }
+    ///
+    /// A frame shown through the shared ring has no CPU copy: this reads the
+    /// ring's texture back (a GPU sync, so for the rare caller -- a savestate's
+    /// thumbnail -- not a per-frame one).
+    godot::Ref<godot::Image> GetImage() const;
+
+    /// Main thread, once a frame: tells the shared ring how far Godot has drawn
+    /// and frees retired ring images the GPU is done with.
+    void MainTick();
 
     void SetImageFormat(godot::Image::Format format);
     void CreateTexture(int32_t width, int32_t height, godot::Image::Format image_format, godot::PackedByteArray pixel_data, bool flip_y);
@@ -163,6 +178,33 @@ private:
 
     /// A GL core's frame is read through m_gl_readback (no Vulkan/D3D context).
     bool UsesGlReadback() const;
+
+    // ---- Shared frame ring (SharedFrameRing.hpp) ----
+    /// Emulation thread: the ring a frame of this size can be blitted into, or
+    /// null (none yet, being built, or sharing unavailable). Requests a ring at
+    /// this size from the main thread, imports a delivered one, and retires one
+    /// that no longer fits.
+    std::shared_ptr<SharedFrameRing> SharedRingForFrame(Wrapper* wrapper, uint32_t width, uint32_t height);
+    /// Emulation thread: `slot` of `ring` holds a finished frame; show it.
+    void ShowShared(Wrapper* wrapper, const std::shared_ptr<SharedFrameRing>& ring, int slot,
+                    uint32_t width, uint32_t height);
+    std::shared_ptr<SharedFrameRing> CurrentSharedRing();
+    /// Main thread: retire the ring of `generation` if it is still the current one.
+    void RetireSharedRingOnMain(uint32_t generation);
+
+    std::shared_ptr<SharedRingMailbox> m_mailbox = std::make_shared<SharedRingMailbox>();
+    // Emulation thread only.
+    uint32_t m_ring_requested = 0;
+    uint32_t m_ring_req_w = 0;
+    uint32_t m_ring_req_h = 0;
+    uint32_t m_ring_counter = 0;
+    bool m_shared_disabled = false;
+    bool m_shared_checked = false;
+    uint32_t m_shared_frame_w = 0;
+    uint32_t m_shared_frame_h = 0;
+    // Main thread only: what GetTexture() shows.
+    bool m_display_shared = false;
+    std::shared_ptr<SharedFrameRing> m_display_ring;
     /// A refresh with no new frame (`deliver`: a dupe, show the copy still in
     /// flight; otherwise a muted rollback replay, drop it). Every hardware
     /// readback returns the frame before the one it copies, so there may be one.

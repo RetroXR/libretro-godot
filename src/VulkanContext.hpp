@@ -2,6 +2,7 @@
 
 #include <vulkan/vulkan.h>
 #include <libretro_vulkan.h>
+#include "SharedFrameRing.hpp"
 #include <godot_cpp/variant/packed_byte_array.hpp>
 
 #include <array>
@@ -46,7 +47,7 @@ public:
     /// frame shows the latest picture; without (a rollback replay) it is dropped.
     bool CompleteFrameWithoutReadback(bool deliver, godot::PackedByteArray& out,
                                       uint32_t& out_w, uint32_t& out_h,
-                                      VideoTransferStats* stats = nullptr);
+                                      VideoTransferStats* stats, int& out_slot);
     /// Queue the copy of this refresh's image and return the PREVIOUS refresh's
     /// copy, which has had a whole emulated frame to finish: the emulation thread
     /// no longer waits for the GPU to complete the frame it just drew. One frame
@@ -55,9 +56,25 @@ public:
     /// frame is ready; false when there is none (the first refresh, no image
     /// published, a format we cannot convert, a timed-out submit) and the
     /// caller keeps its last texture.
+    ///
+    /// With a shared ring imported (ImportRing) and a frame of its size in a
+    /// format it can take, the image is copied on the GPU into a free ring slot
+    /// instead, and the frame comes back as that slot (`out_slot` >= 0, `out`
+    /// untouched): no host memory at all. Otherwise `out_slot` is -1.
     [[nodiscard]] bool ReadbackToPixels(uint32_t width, uint32_t height, godot::PackedByteArray& out,
                                         uint32_t& out_w, uint32_t& out_h,
-                                        VideoTransferStats* stats = nullptr);
+                                        VideoTransferStats* stats, int& out_slot);
+
+    /// The device was created with what importing Godot's frame images needs.
+    bool CanImportFrames() const { return m_can_import_frames; }
+    /// Import the ring's images (takes the descriptors in `offer`; closed on
+    /// failure). Emulation thread.
+    bool ImportRing(const std::shared_ptr<SharedFrameRing>& ring, SharedFrameRing::Offer& offer);
+    /// Drop the imported ring once nothing in flight writes it.
+    void ReleaseRing();
+    uint32_t RingGeneration() const { return m_ring_generation; }
+    uint32_t RingWidth() const { return m_ring_width; }
+    uint32_t RingHeight() const { return m_ring_height; }
 
     retro_hw_render_interface_vulkan* GetInterface()
     {
@@ -110,6 +127,8 @@ private:
         uint32_t        width        = 0;
         uint32_t        height       = 0;
         VkFormat        format       = VK_FORMAT_UNDEFINED;
+        /// >= 0: the submit copied into that shared-ring slot, not the staging buffer.
+        int             ring_slot    = -1;
     };
     static constexpr uint32_t kSlotCount = 2;
 
@@ -118,13 +137,15 @@ private:
     /// Requires m_fence_mutex. Read `slot`'s staging buffer into `out`
     /// (converting to RGBA8) once its submit has finished.
     bool CopyOutLocked(Slot& slot, godot::PackedByteArray& out, uint32_t& out_w,
-                       uint32_t& out_h, VideoTransferStats* stats);
+                       uint32_t& out_h, VideoTransferStats* stats, int& out_slot);
+    /// A slot's frame will never be shown: give its ring slot back, if any.
+    void DropPixelsLocked(Slot& slot);
     /// Requires m_fence_mutex. After this refresh's submit into `current`: hand
     /// over the frame to show (the other slot's, or `current`'s own when
     /// readbacks are synchronous, or none without `deliver`), make sure the
     /// other slot's work has finished, and advance the sync index.
     bool FinishRefreshLocked(Slot& current, bool deliver, godot::PackedByteArray& out,
-                             uint32_t& out_w, uint32_t& out_h, VideoTransferStats* stats);
+                             uint32_t& out_w, uint32_t& out_h, VideoTransferStats* stats, int& out_slot);
     bool FindMemoryType(uint32_t type_filter, VkMemoryPropertyFlags properties,
                         uint32_t& memory_type);
 
@@ -170,6 +191,21 @@ private:
     std::atomic<uint32_t> m_sync_index{0};
     /// XENU_SYNC_READBACK, read at Init.
     bool m_sync_readback = false;
+
+    // ---- Shared frame ring (SharedFrameRing.hpp) ----
+    bool m_can_import_frames = false;
+    struct RingImage
+    {
+        VkImage        image  = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+    };
+    std::array<RingImage, SharedFrameRing::kSlots> m_ring_images{};
+    /// Held so a slot can be given back (Abandon) whatever the caller passes.
+    std::shared_ptr<SharedFrameRing> m_ring_ref;
+    uint32_t m_ring_generation = 0;
+    uint32_t m_ring_width      = 0;
+    uint32_t m_ring_height     = 0;
+    int64_t  m_warned_ring_format = -1;
     /// Fences for timeout-recovery submissions. Those submissions cannot use
     /// a slot's fence because it still belongs to the timed-out readback.
     std::vector<VkFence> m_completion_fences;

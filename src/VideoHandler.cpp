@@ -21,6 +21,16 @@
 #endif
 
 #include "PixelSwizzle.hpp"
+#include "ReadbackMode.hpp"
+#include <godot_cpp/classes/engine.hpp>
+#include <cstring>
+#if defined(_WIN32)
+#include <io.h>
+#define xenu_close_fd _close
+#else
+#include <unistd.h>
+#define xenu_close_fd close
+#endif
 
 #include <gfx/scaler/pixconv.h>
 
@@ -85,9 +95,19 @@ void VideoHandler::RefreshCallback(const void* data, uint32_t width, uint32_t he
         uint32_t shown_w = width, shown_h = height;
         if (instance->m_video_handler->m_vulkan_ctx)
         {
-            if (!instance->m_video_handler->m_vulkan_ctx->ReadbackToPixels(width, height, pixel_data,
-                    shown_w, shown_h, &instance->m_video_handler->m_transfer_stats))
+            // Imports a delivered ring (or asks for one) before the copy, so the
+            // copy can go straight into it.
+            VideoHandler* vh = instance->m_video_handler.get();
+            vh->SharedRingForFrame(instance, width, height);
+            int ring_slot = -1;
+            if (!vh->m_vulkan_ctx->ReadbackToPixels(width, height, pixel_data,
+                    shown_w, shown_h, &vh->m_transfer_stats, ring_slot))
                 return;
+            if (ring_slot >= 0)
+            {
+                vh->ShowShared(instance, vh->CurrentSharedRing(), ring_slot, shown_w, shown_h);
+                return;
+            }
             width = shown_w;
             height = shown_h;
         }
@@ -134,12 +154,23 @@ void VideoHandler::RefreshCallback(const void* data, uint32_t width, uint32_t he
             // thread no longer waits for the GPU to finish every frame (on the
             // Quest's tiler that wait was the frame's whole GPU time). False is
             // "nothing to show yet" -- keep the last texture.
-            if (!instance->m_video_handler->m_gl_readback.Read(width, height,
-                    instance->m_video_handler->m_hw_context_type == RETRO_HW_CONTEXT_OPENGLES2 ||
-                        (instance->m_video_handler->m_hw_context_type == RETRO_HW_CONTEXT_OPENGLES_VERSION &&
-                         instance->m_video_handler->m_hw_version_major < 3),
-                    pixel_data, shown_w, shown_h, &instance->m_video_handler->m_transfer_stats))
+            //
+            // With a shared ring (SharedFrameRing.hpp) the frame is blitted on
+            // the GPU into a texture Godot samples, and never comes to the CPU.
+            VideoHandler* vh = instance->m_video_handler.get();
+            const std::shared_ptr<SharedFrameRing> ring = vh->SharedRingForFrame(instance, width, height);
+            int ring_slot = -1;
+            if (!vh->m_gl_readback.Read(width, height,
+                    vh->m_hw_context_type == RETRO_HW_CONTEXT_OPENGLES2 ||
+                        (vh->m_hw_context_type == RETRO_HW_CONTEXT_OPENGLES_VERSION &&
+                         vh->m_hw_version_major < 3),
+                    pixel_data, shown_w, shown_h, &vh->m_transfer_stats, ring.get(), ring_slot))
                 return;
+            if (ring_slot >= 0)
+            {
+                vh->ShowShared(instance, ring, ring_slot, shown_w, shown_h);
+                return;
+            }
             width = shown_w;
             height = shown_h;
 #endif
@@ -303,6 +334,22 @@ void VideoHandler::Init()
 
 void VideoHandler::DeInit()
 {
+    {
+        std::lock_guard<std::mutex> lock(m_mailbox->mutex);
+        m_display_shared = false;
+        m_display_ring.reset();
+        if (m_mailbox->ring)
+            m_mailbox->ring->Retire();
+        m_mailbox->ring.reset();
+        if (m_mailbox->offer)
+            for (auto& e : m_mailbox->offer->slots)
+                if (e.fd >= 0)
+                    xenu_close_fd(e.fd);
+        m_mailbox->offer.reset();
+    }
+    if (Engine* engine = Engine::get_singleton())
+        SharedFrameRing::Reap(engine->get_frames_drawn());
+
     if (m_texture.is_valid())
         m_texture.unref();
 
@@ -321,8 +368,14 @@ void VideoHandler::FinishInFlightFrame(Wrapper* wrapper, bool deliver)
     {
         // Always called: it also consumes the core's semaphores and command
         // buffers for this refresh, which must happen even with no image.
+        int ring_slot = -1;
         got = m_vulkan_ctx->CompleteFrameWithoutReadback(deliver, pending, pending_w, pending_h,
-                                                         &m_transfer_stats);
+                                                         &m_transfer_stats, ring_slot);
+        if (got && ring_slot >= 0)
+        {
+            ShowShared(wrapper, CurrentSharedRing(), ring_slot, pending_w, pending_h);
+            return;
+        }
     }
 #ifdef _WIN32
     else if (m_d3d11_ctx)
@@ -333,11 +386,233 @@ void VideoHandler::FinishInFlightFrame(Wrapper* wrapper, bool deliver)
                       : (m_d3d12_ctx->Discard(), false);
 #endif
     else if (UsesGlReadback())
-        got = deliver ? m_gl_readback.TakePending(pending, pending_w, pending_h, &m_transfer_stats)
-                      : (m_gl_readback.Discard(), false);
+    {
+        const std::shared_ptr<SharedFrameRing> ring = CurrentSharedRing();
+        int ring_slot = -1;
+        if (!deliver)
+            m_gl_readback.Discard(ring.get());
+        else if (m_gl_readback.TakePending(pending, pending_w, pending_h, &m_transfer_stats, ring.get(), ring_slot) &&
+                 ring_slot >= 0)
+        {
+            ShowShared(wrapper, ring, ring_slot, pending_w, pending_h);
+            return;
+        }
+        else
+            got = ring_slot < 0 && pending_w > 0 && !pending.is_empty();
+    }
 
     if (got)
         QueueFrame(wrapper, pending, pending_w, pending_h, HwFrameNeedsFlip());
+}
+
+std::shared_ptr<SharedFrameRing> VideoHandler::CurrentSharedRing()
+{
+    std::lock_guard<std::mutex> lock(m_mailbox->mutex);
+    return m_mailbox->ring;
+}
+
+std::shared_ptr<SharedFrameRing> VideoHandler::SharedRingForFrame(Wrapper* wrapper, uint32_t width, uint32_t height)
+{
+    if (!m_shared_checked)
+    {
+        m_shared_checked = true;
+        const char* off = std::getenv("XENU_NO_SHARED_FRAMES");
+        if (off && off[0] != '\0' && std::strcmp(off, "0") != 0)
+        {
+            m_shared_disabled = true;
+            Log("[SharedFrames] off: XENU_NO_SHARED_FRAMES is set");
+        }
+        else if (SyncReadbackForced())
+        {
+            m_shared_disabled = true;
+            Log("[SharedFrames] off: XENU_SYNC_READBACK is set");
+        }
+    }
+    // A rotated frame is turned on the CPU (QueueFrame); a blit cannot.
+    if (m_shared_disabled || (m_rotation & 3u) != 0)
+        return nullptr;
+    // The producer: the core's Vulkan device, or the GL context. (D3D11/12
+    // keep the host path: Godot's device has no win32 handle type.)
+    VulkanContext* vk = m_vulkan_ctx.get();
+#ifdef _WIN32
+    if (!vk && (m_d3d11_ctx || m_d3d12_ctx))
+        return nullptr;
+#endif
+    if (vk && !vk->CanImportFrames())
+    {
+        m_shared_disabled = true;  // VulkanContext logged why
+        return nullptr;
+    }
+    auto ring_gen = [&]() { return vk ? vk->RingGeneration() : m_gl_readback.RingGeneration(); };
+    auto ring_w   = [&]() { return vk ? vk->RingWidth() : m_gl_readback.RingWidth(); };
+    auto ring_h   = [&]() { return vk ? vk->RingHeight() : m_gl_readback.RingHeight(); };
+
+    // Pick up the main thread's answer to the last request.
+    std::optional<SharedFrameRing::Offer> offer;
+    bool failed = false;
+    std::shared_ptr<SharedFrameRing> ring;
+    {
+        std::lock_guard<std::mutex> lock(m_mailbox->mutex);
+        if (m_mailbox->offer)
+        {
+            offer = std::move(m_mailbox->offer);
+            m_mailbox->offer.reset();
+            failed = m_mailbox->offer_failed;
+        }
+        ring = m_mailbox->ring;
+    }
+    if (offer)
+    {
+        const uint32_t gen = offer->generation;
+        if (gen != m_ring_requested)
+        {
+            // Built for a size the core has since left: hand it straight back.
+            for (auto& e : offer->slots)
+                if (e.fd >= 0)
+                    xenu_close_fd(e.fd);
+            wrapper->RunOnMainThread([this, gen]() { RetireSharedRingOnMain(gen); });
+        }
+        else if (failed)
+        {
+            m_shared_disabled = true;
+            Log("[SharedFrames] off for this machine: Godot could not build a ring");
+            return nullptr;
+        }
+        else if (!(vk ? vk->ImportRing(ring, *offer) : m_gl_readback.ImportRing(*offer)))
+        {
+            m_shared_disabled = true;
+            wrapper->RunOnMainThread([this, gen]() { RetireSharedRingOnMain(gen); });
+            return nullptr;
+        }
+    }
+
+    // A ring of another size is no use: release it, and ask for one that fits.
+    const uint32_t imported = ring_gen();
+    if (imported != 0 && (ring_w() != width || ring_h() != height))
+    {
+        Log("[SharedFrames] frame is now " + std::to_string(width) + "x" + std::to_string(height)
+            + ": retiring ring " + std::to_string(imported));
+        if (vk)
+            vk->ReleaseRing();
+        else
+            m_gl_readback.ReleaseRing(ring.get());
+        wrapper->RunOnMainThread([this, imported]() { RetireSharedRingOnMain(imported); });
+    }
+    if (ring_gen() == 0 &&
+        !(m_ring_requested != 0 && m_ring_req_w == width && m_ring_req_h == height))
+    {
+        const uint32_t gen = ++m_ring_counter;
+        m_ring_requested = gen;
+        m_ring_req_w = width;
+        m_ring_req_h = height;
+        // Built on Godot's render thread (its RenderingDevice takes no other);
+        // the mailbox, not `this`, is what the queued work holds on to.
+        std::shared_ptr<SharedRingMailbox> mailbox = m_mailbox;
+        SharedFrameRing::OnRenderThread([mailbox, gen, width, height]() {
+            std::string why;
+            auto built = std::make_shared<SharedFrameRing>();
+            SharedFrameRing::Offer made;
+            const bool ok = SharedFrameRing::Supported(why) && built->Build(width, height, gen, made);
+            made.generation = gen;
+            if (Engine* engine = Engine::get_singleton())
+                built->Tick(engine->get_frames_drawn());
+            std::lock_guard<std::mutex> lock(mailbox->mutex);
+            if (ok)
+                mailbox->ring = built;
+            if (mailbox->offer)  // an answer the emulation thread never took
+                for (auto& e : mailbox->offer->slots)
+                    if (e.fd >= 0)
+                        xenu_close_fd(e.fd);
+            mailbox->offer = made;
+            mailbox->offer_failed = !ok;
+        });
+        return nullptr;
+    }
+
+    if (ring_gen() == 0 || !ring || ring->Generation() != ring_gen())
+        return nullptr;
+    return ring;
+}
+
+void VideoHandler::ShowShared(Wrapper* wrapper, const std::shared_ptr<SharedFrameRing>& ring, int slot,
+                              uint32_t width, uint32_t height)
+{
+    if (width != m_shared_frame_w || height != m_shared_frame_h)
+    {
+        m_shared_frame_w = width;
+        m_shared_frame_h = height;
+        EditGeometry([&](VideoGeometry& g) {
+            g.frame_width = width;
+            g.frame_height = height;
+        });
+    }
+    wrapper->RunOnMainThread([this, ring, slot]() {
+        std::shared_ptr<SharedFrameRing> current;
+        {
+            std::lock_guard<std::mutex> lock(m_mailbox->mutex);
+            current = m_mailbox->ring;
+        }
+        if (!ring || ring != current)
+        {
+            if (ring)
+                ring->Abandon(slot);
+            return;
+        }
+        ring->Show(slot);
+        m_display_ring = ring;
+        m_display_shared = true;
+    });
+}
+
+void VideoHandler::RetireSharedRingOnMain(uint32_t generation)
+{
+    std::lock_guard<std::mutex> lock(m_mailbox->mutex);
+    if (!m_mailbox->ring || m_mailbox->ring->Generation() != generation)
+        return;
+    if (m_display_ring == m_mailbox->ring)
+    {
+        // Back to the host-copied texture until the next ring shows a frame.
+        m_display_shared = false;
+        m_display_ring.reset();
+    }
+    m_mailbox->ring->Retire();
+    m_mailbox->ring.reset();
+}
+
+void VideoHandler::MainTick()
+{
+    Engine* engine = Engine::get_singleton();
+    if (!engine)
+        return;
+    const uint64_t frames = engine->get_frames_drawn();
+    {
+        std::lock_guard<std::mutex> lock(m_mailbox->mutex);
+        if (m_mailbox->ring)
+            m_mailbox->ring->Tick(frames);
+    }
+    SharedFrameRing::Reap(frames);
+}
+
+Ref<Texture2D> VideoHandler::GetTexture() const
+{
+    if (m_display_shared && m_display_ring)
+    {
+        Ref<Texture2D> shared = m_display_ring->Texture(m_display_ring->Shown());
+        if (shared.is_valid())
+            return shared;
+    }
+    return m_texture;
+}
+
+Ref<Image> VideoHandler::GetImage() const
+{
+    if (m_display_shared && m_display_ring)
+    {
+        // Never the stale host-copied image behind it: no thumbnail beats a
+        // wrong one (it would be the last frame before the ring took over).
+        return m_display_ring->ReadBack(m_display_ring->Shown());
+    }
+    return m_image;
 }
 
 bool VideoHandler::UsesGlReadback() const
@@ -977,6 +1252,7 @@ bool VideoHandler::GetPreferredHwRender(retro_hw_context_type* hw_context_type) 
 
 void VideoHandler::CreateTexture(int32_t width, int32_t height, Image::Format image_format, PackedByteArray pixel_data, bool flip_y)
 {
+    m_display_shared = false;  // a host-copied frame: show it, not the ring
     m_image.instantiate();
     m_image->create(width, height, false, image_format);
     m_image->set_data(width, height, false, image_format, pixel_data);
@@ -1017,6 +1293,7 @@ void VideoHandler::UpdateTexture(PackedByteArray pixel_data, int32_t width, int3
     if (width != m_image->get_width() || height != m_image->get_height())
         return;
 
+    m_display_shared = false;  // a host-copied frame: show it, not the ring
     VideoTransferTimer upload_timer(&m_transfer_stats, VideoTransferStats::TEXTURE_UPDATE);
     m_image->set_data(width, height, false, m_image->get_format(), pixel_data);
     if (flip_y)

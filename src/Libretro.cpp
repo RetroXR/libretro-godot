@@ -93,9 +93,9 @@ void Libretro::StopContent()
     m_wrapper->StopContent();
 }
 
-Ref<ImageTexture> Libretro::GetVideoTexture() const
+Ref<Texture2D> Libretro::GetVideoTexture() const
 {
-    return m_wrapper ? m_wrapper->GetVideoTexture() : Ref<ImageTexture>();
+    return m_wrapper ? m_wrapper->GetVideoTexture() : Ref<Texture2D>();
 }
 
 Dictionary Libretro::GetVideoGeometry() const

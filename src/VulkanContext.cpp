@@ -2,6 +2,13 @@
 #include "VideoTransferStats.hpp"
 #include "Debug.hpp"
 #include "ReadbackMode.hpp"
+#if defined(_WIN32)
+#include <io.h>
+#define xenu_close_fd _close
+#else
+#include <unistd.h>
+#define xenu_close_fd close
+#endif
 #include "PixelSwizzle.hpp"
 
 #include <cstring>
@@ -382,6 +389,31 @@ static bool s_DeviceSupportsFault(VkPhysicalDevice gpu)
 // vkGetDeviceFaultInfoEXT gives the driver's own description of the fault. It is
 // requested unconditionally rather than behind a debug flag: it costs nothing
 // until a device is lost, and by then it is the only account of what happened.
+// What a device needs to import a frame image Godot allocated and exported
+// (SharedFrameRing): opaque-fd external memory, the dedicated allocation it is
+// made with, and the view-format list it is created with. Added where the GPU
+// offers them, on Android and desktop Linux (Windows would need the win32
+// handle type, which Godot's own device does not enable). A device without
+// them just keeps copying frames through host memory.
+static void s_AppendFrameSharingExtensions(VkPhysicalDevice gpu, std::vector<const char*>& exts)
+{
+#if defined(__linux__) || defined(__ANDROID__)
+    const char* wanted[] = {
+        VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME,
+        VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
+        VK_KHR_DEDICATED_ALLOCATION_EXTENSION_NAME,
+        VK_KHR_GET_MEMORY_REQUIREMENTS_2_EXTENSION_NAME,
+        VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME,
+    };
+    for (const char* name : wanted)
+        if (s_DeviceSupportsExtension(gpu, name))
+            s_AppendNameUnique(exts, name);
+#else
+    (void)gpu;
+    (void)exts;
+#endif
+}
+
 static VkDevice s_CreateDeviceWrapper(VkPhysicalDevice gpu, void* /*opaque*/, const VkDeviceCreateInfo* ci)
 {
     VkDevice dev = VK_NULL_HANDLE;
@@ -401,6 +433,8 @@ static VkDevice s_CreateDeviceWrapper(VkPhysicalDevice gpu, void* /*opaque*/, co
     if (s_DeviceSupportsExtension(gpu, portability_subset))
         s_AppendNameUnique(exts, portability_subset);
 #endif
+
+    s_AppendFrameSharingExtensions(gpu, exts);
 
     const bool inject_fault = s_DeviceSupportsFault(gpu)
         && !s_NamePresent(exts, VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
@@ -908,6 +942,7 @@ bool VulkanContext::Init(retro_hw_render_context_negotiation_interface_vulkan* n
             const bool want_fault = s_DeviceSupportsFault(m_gpu);
             if (want_fault)
                 device_extensions.push_back(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+            s_AppendFrameSharingExtensions(m_gpu, device_extensions);
 
             const VkPhysicalDeviceFeatures required_features{};
 
@@ -950,6 +985,7 @@ bool VulkanContext::Init(retro_hw_render_context_negotiation_interface_vulkan* n
     else
     {
         std::vector<const char*> fallback_extensions;
+        s_AppendFrameSharingExtensions(m_gpu, fallback_extensions);
 
 #ifdef __APPLE__
         constexpr const char* portability_subset = "VK_KHR_portability_subset";
@@ -1027,6 +1063,12 @@ bool VulkanContext::Init(retro_hw_render_context_negotiation_interface_vulkan* n
     }
 
     LogOK("VulkanContext: VkDevice created.");
+    // Resolves only when VK_KHR_external_memory_fd made it onto the device: a
+    // core is free to drop what it was asked to enable.
+    m_can_import_frames = vkGetDeviceProcAddr(m_device, "vkGetMemoryFdPropertiesKHR") != nullptr;
+    Log(std::string("VulkanContext: ") + (m_can_import_frames
+        ? "device can import Godot's frame images (frames skip host memory once a ring is built)"
+        : "device cannot import Godot's frame images (no VK_KHR_external_memory_fd); frames go through host memory"));
 
     // ---- Command pool + buffer ----
     VkCommandPoolCreateInfo cpci{ VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
@@ -1116,6 +1158,11 @@ void VulkanContext::Destroy()
     for (VkFence fence : m_completion_fences)
         vkDestroyFence(m_device, fence, nullptr);
     m_completion_fences.clear();
+
+    // The device is idle: nothing writes a ring image any more.
+    for (Slot& slot : m_slots)
+        slot.pending = false;
+    ReleaseRing();
 
     for (Slot& slot : m_slots)
     {
@@ -1421,8 +1468,9 @@ bool VulkanContext::SubmitFrameCompletionLocked(
 
 bool VulkanContext::CompleteFrameWithoutReadback(bool deliver, PackedByteArray& out,
                                                  uint32_t& out_w, uint32_t& out_h,
-                                                 VideoTransferStats* stats)
+                                                 VideoTransferStats* stats, int& out_slot)
 {
+    out_slot = -1;
     std::unique_lock<std::mutex> fence_lock(m_fence_mutex);
     Slot& slot = m_slots[m_sync_index.load(std::memory_order_acquire) % kSlotCount];
     VkImage image;
@@ -1437,8 +1485,8 @@ bool VulkanContext::CompleteFrameWithoutReadback(bool deliver, PackedByteArray& 
                                 src_queue_family, slot, !slot_free);
     // Nothing of this refresh to show; the previous one's copy may be.
     if (slot_free)
-        slot.has_pixels = false;
-    return FinishRefreshLocked(slot, deliver, out, out_w, out_h, stats);
+        DropPixelsLocked(slot);
+    return FinishRefreshLocked(slot, deliver, out, out_w, out_h, stats, out_slot);
 }
 
 // ---------------------------------------------------------------------------
@@ -1447,8 +1495,10 @@ bool VulkanContext::CompleteFrameWithoutReadback(bool deliver, PackedByteArray& 
 // ---------------------------------------------------------------------------
 
 bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByteArray& out,
-                                     uint32_t& out_w, uint32_t& out_h, VideoTransferStats* stats)
+                                     uint32_t& out_w, uint32_t& out_h, VideoTransferStats* stats,
+                                     int& out_slot)
 {
+    out_slot = -1;
     VideoTransferTimer total_timer(stats, VideoTransferStats::READBACK_TOTAL);
     std::unique_lock<std::mutex> fence_lock(m_fence_mutex);
     Slot& slot = m_slots[m_sync_index.load(std::memory_order_acquire) % kSlotCount];
@@ -1478,7 +1528,7 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
         // input or output semaphores.
         SubmitFrameCompletionLocked(std::move(work), image, layout, range,
                                     src_family, slot, true);
-        return FinishRefreshLocked(slot, true, out, out_w, out_h, stats);
+        return FinishRefreshLocked(slot, true, out, out_w, out_h, stats, out_slot);
     }
 
     // A second refresh without set_image sees no wait semaphores and performs
@@ -1501,8 +1551,8 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
                        "Further occurrences are not logged.");
         }
         SubmitFrameCompletionLocked(std::move(work), image, layout, range, src_family, slot);
-        slot.has_pixels = false;
-        return FinishRefreshLocked(slot, true, out, out_w, out_h, stats);
+        DropPixelsLocked(slot);
+        return FinishRefreshLocked(slot, true, out, out_w, out_h, stats, out_slot);
     }
 
     if (!work.newly_published)
@@ -1512,8 +1562,8 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
         // the first readback a cross-family image has already been released
         // back to the core and cannot legally be acquired a second time.
         SubmitFrameCompletionLocked(std::move(work), image, layout, range, src_family, slot);
-        slot.has_pixels = false;
-        return FinishRefreshLocked(slot, true, out, out_w, out_h, stats);
+        DropPixelsLocked(slot);
+        return FinishRefreshLocked(slot, true, out, out_w, out_h, stats, out_slot);
     }
 
     const bool supported_format =
@@ -1535,19 +1585,58 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
                 + "; its texel size/conversion is not implemented.");
         }
         SubmitFrameCompletionLocked(std::move(work), image, layout, range, src_family, slot);
-        slot.has_pixels = false;
-        return FinishRefreshLocked(slot, true, out, out_w, out_h, stats);
+        DropPixelsLocked(slot);
+        return FinishRefreshLocked(slot, true, out, out_w, out_h, stats, out_slot);
+    }
+
+    // ---- Into the shared ring, when one fits (SharedFrameRing.hpp) ----
+    // A raw copy for the RGBA formats (the bytes are already what is shown);
+    // a blit, which converts, only between UNORM formats, where it keeps the
+    // values: blitting an sRGB image into the UNORM ring would decode it and
+    // darken the picture, so those keep the host path.
+    enum class RingCopy { None, Copy, Blit };
+    RingCopy ring_copy = RingCopy::None;
+    if (m_ring_ref && m_ring_generation != 0 && width == m_ring_width && height == m_ring_height)
+    {
+        if (format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_R8G8B8A8_SRGB)
+            ring_copy = RingCopy::Copy;
+        else if (format == VK_FORMAT_B8G8R8A8_UNORM || format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 ||
+                 format == VK_FORMAT_A2R10G10B10_UNORM_PACK32)
+        {
+            VkFormatProperties props{};
+            vkGetPhysicalDeviceFormatProperties(m_gpu, format, &props);
+            if (props.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT)
+                ring_copy = RingCopy::Blit;
+        }
+        if (ring_copy == RingCopy::None && m_warned_ring_format != static_cast<int64_t>(format))
+        {
+            m_warned_ring_format = static_cast<int64_t>(format);
+            Log("VulkanContext: VkFormat " + std::to_string(static_cast<int>(format))
+                + " is read back through host memory: it cannot go into the shared ring unchanged");
+        }
+        if (ring_copy != RingCopy::None)
+        {
+            slot.ring_slot = m_ring_ref->AcquireFree();
+            if (slot.ring_slot < 0)
+            {
+                // Every slot is still being shown or drawn: this frame is not
+                // published (the screen could not show it anyway).
+                SubmitFrameCompletionLocked(std::move(work), image, layout, range, src_family, slot);
+                DropPixelsLocked(slot);
+                return FinishRefreshLocked(slot, true, out, out_w, out_h, stats, out_slot);
+            }
+        }
     }
 
     const VkDeviceSize needed = (VkDeviceSize)width * height * 4u;
-    if (slot.staging_size < needed)
+    if (ring_copy == RingCopy::None && slot.staging_size < needed)
     {
         DestroyStagingBuffer(slot);
         if (!CreateStagingBuffer(slot, needed))
         {
             SubmitFrameCompletionLocked(std::move(work), image, layout, range, src_family, slot);
-            slot.has_pixels = false;
-            return FinishRefreshLocked(slot, true, out, out_w, out_h, stats);
+            DropPixelsLocked(slot);
+            return FinishRefreshLocked(slot, true, out, out_w, out_h, stats, out_slot);
         }
     }
 
@@ -1560,8 +1649,8 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
     {
         LogError("VulkanContext: failed to begin readback command buffer.");
         SubmitFrameCompletionLocked(std::move(work), image, layout, range, src_family, slot);
-        slot.has_pixels = false;
-        return FinishRefreshLocked(slot, true, out, out_w, out_h, stats);
+        DropPixelsLocked(slot);
+        return FinishRefreshLocked(slot, true, out, out_w, out_h, stats, out_slot);
     }
 
     // GENERAL is a contract, not just another layout. libretro_vulkan.h: "if
@@ -1630,7 +1719,58 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
     copy.imageOffset = { 0, 0, 0 };
     copy.imageExtent = { width, height, 1 };
 
-    vkCmdCopyImageToBuffer(slot.cmd, image, copy_layout, slot.staging_buf, 1, &copy);
+    if (ring_copy != RingCopy::None)
+    {
+        const VkImage dst = m_ring_images[slot.ring_slot].image;
+        VkImageSubresourceRange dst_range{ VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+        VkImageMemoryBarrier to_dst{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+        to_dst.srcAccessMask       = 0;
+        to_dst.dstAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT;
+        to_dst.oldLayout           = VK_IMAGE_LAYOUT_UNDEFINED;  // the whole slot is rewritten
+        to_dst.newLayout           = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        to_dst.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        to_dst.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        to_dst.image               = dst;
+        to_dst.subresourceRange    = dst_range;
+        vkCmdPipelineBarrier(slot.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             0, 0, nullptr, 0, nullptr, 1, &to_dst);
+
+        const VkImageSubresourceLayers dst_layers{ VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+        if (ring_copy == RingCopy::Copy)
+        {
+            VkImageCopy region{};
+            region.srcSubresource = copy.imageSubresource;
+            region.dstSubresource = dst_layers;
+            region.extent         = { width, height, 1 };
+            vkCmdCopyImage(slot.cmd, image, copy_layout, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        }
+        else
+        {
+            VkImageBlit region{};
+            region.srcSubresource = copy.imageSubresource;
+            region.srcOffsets[1]  = { static_cast<int32_t>(width), static_cast<int32_t>(height), 1 };
+            region.dstSubresource = dst_layers;
+            region.dstOffsets[1]  = region.srcOffsets[1];
+            vkCmdBlitImage(slot.cmd, image, copy_layout, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                           1, &region, VK_FILTER_NEAREST);
+        }
+
+        // Left in the layout Godot samples it in. Godot's own tracker sees the
+        // slot as shader-read from its first use on, and nothing here waits for
+        // the GPU: the fence the refresh after this waits on is what says the
+        // slot may be shown.
+        VkImageMemoryBarrier to_read = to_dst;
+        to_read.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        to_read.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_MEMORY_READ_BIT;
+        to_read.oldLayout     = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        to_read.newLayout     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        vkCmdPipelineBarrier(slot.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                             0, 0, nullptr, 0, nullptr, 1, &to_read);
+    }
+    else
+    {
+        vkCmdCopyImageToBuffer(slot.cmd, image, copy_layout, slot.staging_buf, 1, &copy);
+    }
 
     // Release half, plus the restore transition if one is due.
     if ((need_layout_transition && can_restore_layout) || need_qfot)
@@ -1676,17 +1816,18 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
     buf_barrier.offset              = 0;
     buf_barrier.size                = needed;
 
-    vkCmdPipelineBarrier(slot.cmd,
-        VK_PIPELINE_STAGE_TRANSFER_BIT,
-        VK_PIPELINE_STAGE_HOST_BIT,
-        0, 0, nullptr, 1, &buf_barrier, 0, nullptr);
+    if (ring_copy == RingCopy::None)
+        vkCmdPipelineBarrier(slot.cmd,
+            VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_HOST_BIT,
+            0, 0, nullptr, 1, &buf_barrier, 0, nullptr);
 
     if (vkEndCommandBuffer(slot.cmd) != VK_SUCCESS)
     {
         LogError("VulkanContext: failed to end readback command buffer.");
         SubmitFrameCompletionLocked(std::move(work), image, layout, range, src_family, slot);
-        slot.has_pixels = false;
-        return FinishRefreshLocked(slot, true, out, out_w, out_h, stats);
+        DropPixelsLocked(slot);
+        return FinishRefreshLocked(slot, true, out, out_w, out_h, stats, out_slot);
     }
 
     // ---- Submit (the wait is a refresh later, in FinishRefreshLocked) ----
@@ -1738,19 +1879,20 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
         // The readback command may be what failed validation. Still try to
         // consume the core work and complete its synchronization without it.
         SubmitFrameCompletionLocked(std::move(work), image, layout, range, src_family, slot);
-        slot.has_pixels = false;
-        return FinishRefreshLocked(slot, true, out, out_w, out_h, stats);
+        DropPixelsLocked(slot);
+        return FinishRefreshLocked(slot, true, out, out_w, out_h, stats, out_slot);
     }
     slot.pending    = true;
     slot.has_pixels = true;
     slot.width      = width;
     slot.height     = height;
     slot.format     = format;
-    return FinishRefreshLocked(slot, true, out, out_w, out_h, stats);
+    return FinishRefreshLocked(slot, true, out, out_w, out_h, stats, out_slot);
 }
 
 bool VulkanContext::FinishRefreshLocked(Slot& current, bool deliver, PackedByteArray& out,
-                                        uint32_t& out_w, uint32_t& out_h, VideoTransferStats* stats)
+                                        uint32_t& out_w, uint32_t& out_h, VideoTransferStats* stats,
+                                        int& out_slot)
 {
     const uint32_t index = m_sync_index.load(std::memory_order_acquire) % kSlotCount;
     Slot& other = m_slots[(index + 1) % kSlotCount];
@@ -1760,18 +1902,18 @@ bool VulkanContext::FinishRefreshLocked(Slot& current, bool deliver, PackedByteA
     {
         // The control leg: wait for THIS refresh's copy and show it, as every
         // readback did before. Nothing of the other slot is left to show.
-        other.has_pixels = false;
+        DropPixelsLocked(other);
         if (deliver && current.has_pixels)
-            shown = CopyOutLocked(current, out, out_w, out_h, stats);
-        current.has_pixels = false;
+            shown = CopyOutLocked(current, out, out_w, out_h, stats, out_slot);
+        DropPixelsLocked(current);
     }
     else if (deliver && other.has_pixels)
     {
         // The previous refresh's copy: submitted a whole emulated frame ago, so
         // its fence is normally signalled already.
-        shown = CopyOutLocked(other, out, out_w, out_h, stats);
+        shown = CopyOutLocked(other, out, out_w, out_h, stats, out_slot);
     }
-    other.has_pixels = false;
+    DropPixelsLocked(other);
 
     // The core's next frame runs at the other index. Whatever the frontend
     // last submitted there must be finished before it does (CopyOutLocked
@@ -1784,8 +1926,27 @@ bool VulkanContext::FinishRefreshLocked(Slot& current, bool deliver, PackedByteA
     return shown;
 }
 
+void VulkanContext::DropPixelsLocked(Slot& slot)
+{
+    slot.has_pixels = false;
+    if (slot.ring_slot >= 0)
+    {
+        // Never shown: the ring may hand the slot out again once the copy into
+        // it has finished, which is checked when the slot is reused (its fence).
+        if (m_ring_ref && !slot.pending)
+            m_ring_ref->Abandon(slot.ring_slot);
+        else if (m_ring_ref)
+        {
+            (void)WaitSlotLocked(slot);
+            if (!slot.pending)
+                m_ring_ref->Abandon(slot.ring_slot);
+        }
+        slot.ring_slot = -1;
+    }
+}
+
 bool VulkanContext::CopyOutLocked(Slot& slot, PackedByteArray& out, uint32_t& out_w,
-                                  uint32_t& out_h, VideoTransferStats* stats)
+                                  uint32_t& out_h, VideoTransferStats* stats, int& out_slot)
 {
     // Nothing below may touch the staging buffer until the copy into it has
     // finished. On a timeout the submit is still running, so abandon the frame
@@ -1794,6 +1955,16 @@ bool VulkanContext::CopyOutLocked(Slot& slot, PackedByteArray& out, uint32_t& ou
         VideoTransferTimer wait_timer(stats, VideoTransferStats::READBACK_WAIT);
         if (!WaitSlotLocked(slot))
             return false;
+    }
+
+    if (slot.ring_slot >= 0)
+    {
+        // Copied on the GPU into the shared ring: nothing to map.
+        out_slot       = slot.ring_slot;
+        slot.ring_slot = -1;
+        out_w          = slot.width;
+        out_h          = slot.height;
+        return true;
     }
 
     VideoTransferTimer copy_timer(stats, VideoTransferStats::READBACK_COPY);
@@ -1860,6 +2031,157 @@ bool VulkanContext::CopyOutLocked(Slot& slot, PackedByteArray& out, uint32_t& ou
     out_w = width;
     out_h = height;
     return true;
+}
+
+// ---------------------------------------------------------------------------
+// Shared frame ring: Godot's frame images imported into this device
+// ---------------------------------------------------------------------------
+
+bool VulkanContext::ImportRing(const std::shared_ptr<SharedFrameRing>& ring, SharedFrameRing::Offer& offer)
+{
+    auto close_all = [&offer]() {
+        for (auto& e : offer.slots)
+        {
+            if (e.fd >= 0)
+                xenu_close_fd(e.fd);
+            e.fd = -1;
+        }
+    };
+#if defined(__linux__) || defined(__ANDROID__)
+    if (!m_can_import_frames || !ring)
+    {
+        close_all();
+        return false;
+    }
+    ReleaseRing();
+
+    VkPhysicalDeviceMemoryProperties mem_props{};
+    vkGetPhysicalDeviceMemoryProperties(m_gpu, &mem_props);
+    bool ok = true;
+    for (int i = 0; i < SharedFrameRing::kSlots && ok; ++i)
+    {
+        // Exactly the description SharedFrameRing::Build gave the image on
+        // Godot's side: an imported dedicated allocation must match it.
+        const VkFormat formats[2] = { VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB };
+        VkImageFormatListCreateInfo list{ VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO };
+        list.viewFormatCount = 2;
+        list.pViewFormats    = formats;
+        VkExternalMemoryImageCreateInfo external{ VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO };
+        external.pNext       = &list;
+        external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+        VkImageCreateInfo ici{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+        ici.pNext         = &external;
+        ici.flags         = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+        ici.imageType     = VK_IMAGE_TYPE_2D;
+        ici.format        = VK_FORMAT_R8G8B8A8_UNORM;
+        ici.extent        = { offer.width, offer.height, 1 };
+        ici.mipLevels     = 1;
+        ici.arrayLayers   = 1;
+        ici.samples       = VK_SAMPLE_COUNT_1_BIT;
+        ici.tiling        = VK_IMAGE_TILING_OPTIMAL;
+        ici.usage         = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                            VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        ici.sharingMode   = VK_SHARING_MODE_EXCLUSIVE;
+        ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+        RingImage& ri = m_ring_images[i];
+        if (vkCreateImage(m_device, &ici, nullptr, &ri.image) != VK_SUCCESS)
+        {
+            LogWarning("VulkanContext: could not create ring image " + std::to_string(i));
+            ok = false;
+            break;
+        }
+        VkMemoryRequirements req{};
+        vkGetImageMemoryRequirements(m_device, ri.image, &req);
+        uint32_t type = UINT32_MAX;
+        for (uint32_t t = 0; t < mem_props.memoryTypeCount; ++t)
+            if ((req.memoryTypeBits & (1u << t)) &&
+                (mem_props.memoryTypes[t].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT))
+            {
+                type = t;
+                break;
+            }
+        if (type == UINT32_MAX || req.size > offer.slots[i].alloc_size)
+        {
+            LogWarning("VulkanContext: ring image " + std::to_string(i) + " does not fit the exported memory ("
+                       + std::to_string(req.size) + " > " + std::to_string(offer.slots[i].alloc_size) + ")");
+            ok = false;
+            break;
+        }
+        VkMemoryDedicatedAllocateInfo dedicated{ VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO };
+        dedicated.image = ri.image;
+        VkImportMemoryFdInfoKHR import{ VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR };
+        import.pNext      = &dedicated;
+        import.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+        import.fd         = offer.slots[i].fd;
+        VkMemoryAllocateInfo mai{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+        mai.pNext           = &import;
+        mai.allocationSize  = offer.slots[i].alloc_size;
+        mai.memoryTypeIndex = type;
+        if (vkAllocateMemory(m_device, &mai, nullptr, &ri.memory) != VK_SUCCESS)
+        {
+            LogWarning("VulkanContext: importing ring memory " + std::to_string(i) + " failed");
+            ok = false;
+            break;
+        }
+        offer.slots[i].fd = -1;  // the driver owns it now
+        if (vkBindImageMemory(m_device, ri.image, ri.memory, 0) != VK_SUCCESS)
+        {
+            LogWarning("VulkanContext: binding ring memory " + std::to_string(i) + " failed");
+            ok = false;
+        }
+    }
+    close_all();
+    if (!ok)
+    {
+        ReleaseRing();
+        return false;
+    }
+    m_ring_ref        = ring;
+    m_ring_generation = offer.generation;
+    m_ring_width      = offer.width;
+    m_ring_height     = offer.height;
+    Log("VulkanContext: shared ring " + std::to_string(offer.generation) + " imported ("
+        + std::to_string(offer.width) + "x" + std::to_string(offer.height)
+        + "): frames are copied on the GPU into Godot's textures, no host copy");
+    return true;
+#else
+    (void)ring;
+    close_all();
+    return false;
+#endif
+}
+
+void VulkanContext::ReleaseRing()
+{
+    {
+        // Nothing in flight may still write a ring image.
+        std::unique_lock<std::mutex> fence_lock(m_fence_mutex);
+        for (Slot& slot : m_slots)
+        {
+            if (slot.ring_slot >= 0)
+            {
+                (void)WaitSlotLocked(slot);
+                if (m_ring_ref && !slot.pending)
+                    m_ring_ref->Abandon(slot.ring_slot);
+                slot.ring_slot = -1;
+                slot.has_pixels = false;
+            }
+        }
+    }
+    for (RingImage& ri : m_ring_images)
+    {
+        if (ri.image != VK_NULL_HANDLE && m_device != VK_NULL_HANDLE)
+            vkDestroyImage(m_device, ri.image, nullptr);
+        if (ri.memory != VK_NULL_HANDLE && m_device != VK_NULL_HANDLE)
+            vkFreeMemory(m_device, ri.memory, nullptr);
+        ri = RingImage{};
+    }
+    if (m_ring_generation)
+        Log("VulkanContext: shared ring " + std::to_string(m_ring_generation) + " released");
+    m_ring_ref.reset();
+    m_ring_generation = 0;
+    m_ring_width = m_ring_height = 0;
 }
 
 // ---------------------------------------------------------------------------

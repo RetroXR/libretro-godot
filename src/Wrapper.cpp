@@ -1,4 +1,5 @@
 #include "Wrapper.hpp"
+#include "ThreadCommandCall.hpp"
 #include "Utf8Path.hpp"
 
 #include "RetroAchievements.hpp"
@@ -312,9 +313,9 @@ unsigned Wrapper::GetLanguage()
     return g_language.load(std::memory_order_relaxed);
 }
 
-Ref<ImageTexture> Wrapper::GetVideoTexture() const
+Ref<Texture2D> Wrapper::GetVideoTexture() const
 {
-    return m_video_handler ? m_video_handler->GetTexture() : Ref<ImageTexture>();
+    return m_video_handler ? m_video_handler->GetTexture() : Ref<Texture2D>();
 }
 
 Ref<Image> Wrapper::GetVideoImage() const
@@ -932,6 +933,10 @@ bool Wrapper::SetSystemAvInfo(const retro_system_av_info* av_info)
 
 void Wrapper::_process(double delta)
 {
+    // Godot's frame count for the shared frame ring, and freeing what it retired.
+    if (m_video_handler)
+        m_video_handler->MainTick();
+
     // Deferred stop: once the emulation thread has fully exited on its own,
     // the join is instant, so finish the teardown here without ever blocking.
     if (m_stopping.load(std::memory_order_acquire))
@@ -1004,6 +1009,11 @@ void Wrapper::CreateTexture(Image::Format image_format, PackedByteArray pixel_da
 void Wrapper::UpdateTexture(PackedByteArray pixel_data, int32_t width, int32_t height, bool flip_y)
 {
     m_main_thread_commands_queue.enqueue(std::make_unique<ThreadCommandUpdateTexture>(this, pixel_data, width, height, flip_y));
+}
+
+void Wrapper::RunOnMainThread(std::function<void()> fn)
+{
+    m_main_thread_commands_queue.enqueue(std::make_unique<ThreadCommandCall>(std::move(fn)));
 }
 
 bool Wrapper::Shutdown()
