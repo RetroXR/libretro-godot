@@ -489,14 +489,14 @@ godot::PackedInt32Array Libretro::TakeNetplayLocalRecords()
     return m_wrapper->TakeNetplayLocalRecords();
 }
 
-void Libretro::RequestSaveState()
+void Libretro::RequestSaveState(int64_t context)
 {
-    m_wrapper->RequestSaveState();
+    m_wrapper->RequestSaveState(static_cast<int>(context));
 }
 
-void Libretro::RequestLoadState(const godot::PackedByteArray& data, int64_t frame)
+void Libretro::RequestLoadState(const godot::PackedByteArray& data, int64_t frame, int64_t context)
 {
-    m_wrapper->RequestLoadState(data, frame);
+    m_wrapper->RequestLoadState(data, frame, static_cast<int>(context));
 }
 
 void Libretro::SetSramPath(const godot::String& path)
@@ -1028,8 +1028,17 @@ void Libretro::_bind_methods()
     ClassDB::bind_method(D_METHOD("SetNetplayPowerOnFrame", "frame"), &Libretro::SetNetplayPowerOnFrame);
     ClassDB::bind_method(D_METHOD("ScheduleNetplayLocalMask", "frame", "local_mask"), &Libretro::ScheduleNetplayLocalMask);
     ClassDB::bind_method(D_METHOD("TakeNetplayLocalRecords"), &Libretro::TakeNetplayLocalRecords);
-    ClassDB::bind_method(D_METHOD("RequestSaveState"), &Libretro::RequestSaveState);
-    ClassDB::bind_method(D_METHOD("RequestLoadState", "data", "frame"), &Libretro::RequestLoadState);
+    ClassDB::bind_method(D_METHOD("RequestSaveState", "context"), &Libretro::RequestSaveState,
+        DEFVAL(static_cast<int64_t>(RETRO_SAVESTATE_CONTEXT_NORMAL)));
+    ClassDB::bind_method(D_METHOD("RequestLoadState", "data", "frame", "context"), &Libretro::RequestLoadState,
+        DEFVAL(static_cast<int64_t>(RETRO_SAVESTATE_CONTEXT_NORMAL)));
+    // libretro's retro_savestate_context, for RequestSaveState/RequestLoadState.
+    ClassDB::bind_integer_constant(get_class_static(), StringName(),
+        "SAVESTATE_CONTEXT_NORMAL", RETRO_SAVESTATE_CONTEXT_NORMAL);
+    ClassDB::bind_integer_constant(get_class_static(), StringName(),
+        "SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE", RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE);
+    ClassDB::bind_integer_constant(get_class_static(), StringName(),
+        "SAVESTATE_CONTEXT_ROLLBACK_NETPLAY", RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY);
     ClassDB::bind_method(D_METHOD("SnapshotMappedRam"), &Libretro::SnapshotMappedRam);
     ClassDB::bind_method(D_METHOD("SetNetplayCrcInterval", "frames"), &Libretro::SetNetplayCrcInterval);
     ClassDB::bind_method(D_METHOD("SetNetplayCrcFromState", "from_state"), &Libretro::SetNetplayCrcFromState);

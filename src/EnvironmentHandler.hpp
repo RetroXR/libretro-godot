@@ -188,6 +188,7 @@ private:
     bool GetDiskControlInterfaceVersion(uint32_t* version);
     bool SetDiskControlExtInterface(const retro_disk_control_ext_callback* callback);
     bool GetThrottleState(retro_throttle_state* state);
+    bool GetSavestateContext(int* context, Wrapper* instance);
     bool GetClearAllThreadWaitsCb(retro_environment_t* env);
     bool GetLinkInterface(retro_link_interface* link_interface);
     bool GetTransferPakInterface(retro_transfer_pak_interface* iface, Wrapper* instance);

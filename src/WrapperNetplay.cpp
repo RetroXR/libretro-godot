@@ -182,6 +182,7 @@ uint32_t Wrapper::StateCrc(bool& ok)
         return 0;
     // Asked each time rather than cached: a core may grow its state as a game
     // loads more, and a stale size would hash a truncated one.
+    SavestateContextScope context(*this, RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY);
     const size_t size = m_core->retro_serialize_size();
     if (size == 0)
         return 0;
@@ -351,6 +352,7 @@ bool Wrapper::SaveRollbackState(int64_t frame)
 {
     if (!m_np_states.empty() && m_np_states.back().frame >= frame)
         return true;   // already have it (rollback re-entry at the anchor frame)
+    SavestateContextScope context(*this, RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY);
     size_t size = m_core->retro_serialize_size();
     if (size == 0)
         return false;
@@ -460,6 +462,7 @@ bool Wrapper::RollbackRestoreAnchor(int64_t to_frame)
         LogWarning("Rollback: no saved state for frame " + std::to_string(to_frame));
         return false;
     }
+    SavestateContextScope context(*this, RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY);
     if (!m_core->retro_unserialize(state_it->core.data(), state_it->core.size()))
     {
         LogError("Rollback: unserialize failed at frame " + std::to_string(to_frame));

@@ -30,8 +30,13 @@ public:
 class EmuThreadCommandSaveState : public EmuThreadCommand
 {
 public:
+    explicit EmuThreadCommandSaveState(int context) : m_context(context) {}
+
     void Execute(Wrapper& wrapper) override;
     void Abandon(Wrapper& wrapper) override;
+
+private:
+    int m_context;   // retro_savestate_context the core is told while it writes
 };
 
 /// retro_unserialize a savestate on the emulation thread, reset the netplay
@@ -39,9 +44,10 @@ public:
 class EmuThreadCommandLoadState : public EmuThreadCommand
 {
 public:
-    EmuThreadCommandLoadState(godot::PackedByteArray data, int64_t frame)
+    EmuThreadCommandLoadState(godot::PackedByteArray data, int64_t frame, int context)
         : m_data(std::move(data))
         , m_frame(frame)
+        , m_context(context)
     {
     }
 
@@ -51,6 +57,7 @@ public:
 private:
     godot::PackedByteArray m_data;
     int64_t m_frame;
+    int m_context;   // retro_savestate_context the state was written in
 };
 
 /// retro_reset on the emulation thread: the front-panel reset switch. The core

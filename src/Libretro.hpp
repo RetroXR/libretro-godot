@@ -454,9 +454,12 @@ public:
     /// pressed each frame, to be shipped to the host for assembly.
     godot::PackedInt32Array TakeNetplayLocalRecords();
     /// Async savestate → savestate_ready(data: PackedByteArray, frame: int).
-    void RequestSaveState();
-    /// Async state load + schedule reset → savestate_loaded(ok: bool).
-    void RequestLoadState(const godot::PackedByteArray& data, int64_t frame);
+    /// `context` (SAVESTATE_CONTEXT_*) is what the state is for: NORMAL for a
+    /// player's own savestate, ROLLBACK_NETPLAY for one a session sends.
+    void RequestSaveState(int64_t context);
+    /// Async state load + schedule reset → savestate_loaded(ok: bool). Pass the
+    /// context the state was saved in.
+    void RequestLoadState(const godot::PackedByteArray& data, int64_t frame, int64_t context);
     // ── Battery saves (SRAM) ─────────────────────────────────────────────────
     /// Backing .srm file for this run. Call before StartContent; while running
     /// it hot-swaps (flush old, load new): a physical memory-card swap.

@@ -13,6 +13,7 @@ void EmuThreadCommandSaveState::Execute(Wrapper& wrapper)
 
     if (wrapper.m_core && wrapper.m_core->retro_serialize_size && wrapper.m_core->retro_serialize)
     {
+        SavestateContextScope context(wrapper, m_context);
         size_t size = wrapper.m_core->retro_serialize_size();
         if (size > 0)
         {
@@ -36,7 +37,7 @@ void EmuThreadCommandSaveState::Execute(Wrapper& wrapper)
         buffer = godot::PackedByteArray();
     else
         Log("SaveState: " + std::to_string(buffer.size()) + " bytes captured at frame " +
-            std::to_string(frame));
+            std::to_string(frame) + " (savestate context " + std::to_string(m_context) + ")");
 
     godot::Array args;
     args.append(buffer);
@@ -58,10 +59,12 @@ void EmuThreadCommandLoadState::Execute(Wrapper& wrapper)
         LogWarning("LoadState: empty state buffer, nothing to restore");
     else
     {
+        SavestateContextScope context(wrapper, m_context);
         ok = wrapper.m_core->retro_unserialize(m_data.ptr(), static_cast<size_t>(m_data.size()));
         if (!ok)
             LogWarning("LoadState: core refused retro_unserialize (" + std::to_string(m_data.size()) +
-                       " bytes) for frame " + std::to_string(m_frame));
+                       " bytes) for frame " + std::to_string(m_frame) + ", savestate context " +
+                       std::to_string(m_context));
     }
 
     if (ok)

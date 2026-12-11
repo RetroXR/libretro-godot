@@ -352,7 +352,7 @@ bool EnvironmentHandler::Callback(uint32_t cmd, void* data)
     case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK:            return instance->m_options_handler->SetCoreOptionsUpdateDisplayCallback(static_cast<const retro_core_options_update_display_callback*>(data));
     case RETRO_ENVIRONMENT_SET_VARIABLE:                                        return instance->m_options_handler->SetVariable(static_cast<const retro_variable*>(data));
     case RETRO_ENVIRONMENT_GET_THROTTLE_STATE:                                  return instance->m_environment_handler->GetThrottleState(static_cast<retro_throttle_state*>(data));
-    case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT:                               return EnvironmentNotImplemented(cmd);
+    case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT:                               return instance->m_environment_handler->GetSavestateContext(static_cast<int*>(data), instance);
     case RETRO_ENVIRONMENT_GET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_SUPPORT:
     {
         auto* s = static_cast<retro_hw_render_context_negotiation_interface*>(data);
@@ -942,6 +942,24 @@ int64_t EnvironmentHandler::FindDiskSlot(const std::string& path) const
             return i;
     }
     return -1;
+}
+
+// What the state being written or read is for (retro_savestate_context): NORMAL
+// for a player's own savestate, ROLLBACK_NETPLAY for everything a netplay
+// session serializes, as RetroArch answers. A null pointer asks whether the call
+// exists at all.
+bool EnvironmentHandler::GetSavestateContext(int* context, Wrapper* instance)
+{
+    if (!context)
+        return true;
+    *context = instance->m_savestate_context.load();
+    if (!instance->m_savestate_context_asked)
+    {
+        instance->m_savestate_context_asked = true;
+        Log("GetSavestateContext: the core asks what each savestate is for (first answer " +
+            std::to_string(*context) + ")");
+    }
+    return true;
 }
 
 bool EnvironmentHandler::GetThrottleState(retro_throttle_state* state)

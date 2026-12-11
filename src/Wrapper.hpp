@@ -481,12 +481,23 @@ public:
     void AnswerNoDiskInfo();
 
     /// Serialize the core on the emulation thread; result arrives via the
-    /// savestate_ready(data, frame) signal (empty data on failure).
-    void RequestSaveState();
+    /// savestate_ready(data, frame) signal (empty data on failure). `context` is
+    /// a retro_savestate_context: what the state is for, as the core will be
+    /// told through GET_SAVESTATE_CONTEXT while it writes it.
+    void RequestSaveState(int context = 0);
 
     /// Unserialize a savestate on the emulation thread and reset the netplay
-    /// schedule to `frame`; result arrives via savestate_loaded(ok).
-    void RequestLoadState(const godot::PackedByteArray& data, int64_t frame);
+    /// schedule to `frame`; result arrives via savestate_loaded(ok). `context`
+    /// must be the one the state was written in: a core may lay a state out
+    /// differently for each (FBNeo trims its rollback states).
+    void RequestLoadState(const godot::PackedByteArray& data, int64_t frame, int context = 0);
+
+    /// The retro_savestate_context GET_SAVESTATE_CONTEXT answers. NORMAL except
+    /// inside a SavestateContextScope, which every retro_serialize_size /
+    /// retro_serialize / retro_unserialize call that is not a player's own
+    /// savestate is wrapped in.
+    std::atomic<int> m_savestate_context = 0;
+    bool m_savestate_context_asked = false;   // logged the first time a core asks
 
     // Disk control (multi-disc games). All three enqueue emu-thread commands;
     // state comes back via the disk_control_ready(has_control, count,
@@ -1199,4 +1210,20 @@ public:
 
     static void LedInterfaceSetLedState(int32_t led, int32_t state);
 };
+
+/// Holds the core's savestate context at `context` for one serialize, size or
+/// unserialize call, and puts the previous one back after. Emulation thread only.
+struct SavestateContextScope
+{
+    SavestateContextScope(Wrapper& wrapper, int context)
+        : m_wrapper(wrapper), m_previous(wrapper.m_savestate_context.exchange(context)) {}
+    ~SavestateContextScope() { m_wrapper.m_savestate_context.store(m_previous); }
+    SavestateContextScope(const SavestateContextScope&) = delete;
+    SavestateContextScope& operator=(const SavestateContextScope&) = delete;
+
+private:
+    Wrapper& m_wrapper;
+    int m_previous;
+};
+
 }

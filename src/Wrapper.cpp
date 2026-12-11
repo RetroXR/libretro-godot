@@ -496,24 +496,24 @@ void Wrapper::AnswerNoLoadState()
         node->call_deferred("emit_signal", "savestate_loaded", false);
 }
 
-void Wrapper::RequestSaveState()
+void Wrapper::RequestSaveState(int context)
 {
     if (!AcceptsEmuCommands())
     {
         AnswerNoSaveState();
         return;
     }
-    m_emu_thread_commands_queue.enqueue(std::make_unique<EmuThreadCommandSaveState>());
+    m_emu_thread_commands_queue.enqueue(std::make_unique<EmuThreadCommandSaveState>(context));
 }
 
-void Wrapper::RequestLoadState(const godot::PackedByteArray& data, int64_t frame)
+void Wrapper::RequestLoadState(const godot::PackedByteArray& data, int64_t frame, int context)
 {
     if (!AcceptsEmuCommands())
     {
         AnswerNoLoadState();
         return;
     }
-    m_emu_thread_commands_queue.enqueue(std::make_unique<EmuThreadCommandLoadState>(data, frame));
+    m_emu_thread_commands_queue.enqueue(std::make_unique<EmuThreadCommandLoadState>(data, frame, context));
 }
 
 void Wrapper::EmitSignalOnMainThread(const godot::StringName& signal_name, const godot::Array& args)
