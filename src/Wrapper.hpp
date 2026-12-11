@@ -1122,6 +1122,7 @@ public:
     retro_log_level m_log_level = RETRO_LOG_WARN;
 
     std::string m_game_path;
+    std::string m_core_game_path;   // m_game_path in native form, as handed to the core
     // GetNoContentPassesNull() as it stood when this run was STARTED. The
     // emulation thread loads the content later, by which time the caller has
     // already put the global back -- reading it there raced, and lost.
@@ -1140,6 +1141,7 @@ public:
     /// saves, save states, achievements and netplay hashing key off; these are
     /// used for nothing but the load call itself.
     std::vector<std::string> m_subsystem_paths;
+    std::vector<std::string> m_core_subsystem_paths;   // native form, as handed to the core
 
     /// One buffer per subsystem rom that is not need_fullpath. Sized once to the
     /// rom count before any element is filled, so the retro_game_info data

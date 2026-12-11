@@ -241,6 +241,7 @@ void Wrapper::EmulationThreadLoop()
         m_subsystem_buffers.resize(rom_count);
 
         std::vector<retro_game_info> game_infos(rom_count);
+        m_core_subsystem_paths.assign(rom_count, std::string());
 
         // Shared across all the files rather than per file: the point of the cap
         // is the process memory budget, and N cartridges cost N times as much.
@@ -275,9 +276,10 @@ void Wrapper::EmulationThreadLoop()
                 return;
             }
 
-            // m_subsystem_paths is not touched again for the life of the run, so
-            // this pointer stays valid as long as the core needs it.
-            game_infos[i].path = path.c_str();
+            // m_core_subsystem_paths is not touched again for the life of the run,
+            // so this pointer stays valid as long as the core needs it.
+            m_core_subsystem_paths[i] = Xenu::NativeContentPath(path);
+            game_infos[i].path = m_core_subsystem_paths[i].c_str();
             game_infos[i].meta = nullptr;
 
             // PER ROM, not Core::GetNeedFullpath(). A 64DD run is exactly the
@@ -378,7 +380,8 @@ void Wrapper::EmulationThreadLoop()
         }
 
         retro_game_info game_info = {};
-        game_info.path = m_game_path.c_str();
+        m_core_game_path = Xenu::NativeContentPath(m_game_path);
+        game_info.path = m_core_game_path.c_str();
         game_info.meta = nullptr;
 
         if (m_core->GetNeedFullpath())

@@ -35,4 +35,19 @@ inline std::string PathToUtf8(const std::filesystem::path& path)
     return path.u8string();
 #endif
 }
+
+// The content path as a core is given it: native separators, backslashes on
+// Windows, which is what RetroArch passes and what cores are written against.
+// FBNeo splits the directory on its own PATH_DEFAULT_SLASH_C ('\\' there), so
+// "C:/roms/kof98.zip" made it look for ".\\kof98.zip" and refuse every set. The
+// frontend's own copy keeps the form it was given.
+inline std::string NativeContentPath(std::string path)
+{
+#ifdef _WIN32
+    for (char& c : path)
+        if (c == '/')
+            c = '\\';
+#endif
+    return path;
+}
 }

@@ -801,7 +801,9 @@ bool EnvironmentHandler::ReplaceDiskImage(uint32_t index, const std::string& pat
 {
     // Disc cores are need_fullpath, so a path-only game info suffices (this is
     // what RetroArch's "Load New Disc" sends for such cores).
-    retro_game_info info = { path.c_str(), nullptr, 0, nullptr };
+    // Native separators, as the content path at load (NativeContentPath).
+    const std::string core_path = Xenu::NativeContentPath(path);
+    retro_game_info info = { core_path.c_str(), nullptr, 0, nullptr };
     // A machine started with no disk (from a cartridge, a tape, or nothing) has an
     // empty image list, and a core refuses to replace an index it does not have:
     // add the slot first, as RetroArch's "Append Disc" does.
