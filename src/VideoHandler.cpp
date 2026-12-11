@@ -57,6 +57,18 @@ void VideoHandler::RefreshCallback(const void* data, uint32_t width, uint32_t he
     if (!data || width == 0 || height == 0)
     {
         complete_vulkan_frame();
+        // A duplicated frame means "show the last one", and with the async GL
+        // readback the last one is still in flight: hand it over now rather
+        // than leave the picture a frame behind for as long as the core dupes.
+        if (instance->m_video_handler->UsesGlReadback())
+        {
+            PackedByteArray pending;
+            uint32_t pending_w = 0, pending_h = 0;
+            if (instance->m_video_handler->m_gl_readback.TakePending(pending, pending_w, pending_h,
+                    &instance->m_video_handler->m_transfer_stats))
+                instance->m_video_handler->QueueFrame(instance, pending, pending_w, pending_h,
+                    instance->m_video_handler->HwFrameNeedsFlip());
+        }
         return;
     }
 
@@ -65,6 +77,9 @@ void VideoHandler::RefreshCallback(const void* data, uint32_t width, uint32_t he
     if (instance->IsNetplayReplayVideoMuted())
     {
         complete_vulkan_frame();
+        // The frame in flight is from before the rollback: never show it.
+        if (instance->m_video_handler->UsesGlReadback())
+            instance->m_video_handler->m_gl_readback.Discard();
         return;
     }
 
@@ -101,7 +116,7 @@ void VideoHandler::RefreshCallback(const void* data, uint32_t width, uint32_t he
             LogError("Hardware frame arrived without a Vulkan context on macOS.");
             return;
 #else
-            // OpenGL path: read pixels from the current framebuffer.
+            // OpenGL path: GlReadback reads the framebuffer we handed the core.
             //
             // Deliberately NOT followed by a buffer swap. get_current_framebuffer()
             // hands the core FBO 0, the back buffer of a hidden, never-presented
@@ -111,28 +126,24 @@ void VideoHandler::RefreshCallback(const void* data, uint32_t width, uint32_t he
             // every pixel would not notice; ScummVM updates only dirty
             // rectangles, so its picture would alternate between two half-stale
             // images.
-            // Read the framebuffer we HANDED the core, not whichever one it
-            // happened to leave bound. A core is under no obligation to restore
-            // the binding, and GLideN64 (ParaLLEl N64) returns from retro_run
-            // with one of its own FBOs still current. Reading that gave a
-            // top-down image, which the bottom-up flip below then turned upside
-            // down -- the same game was correct on that core's software and
-            // Vulkan renderers, which take neither this path nor the flip.
             //
-            // Desktop GL: glBindFramebuffer is not in the GL 1.1 headers
-            // SDL_opengl.h exposes, so it is resolved once at runtime. A failed
-            // lookup reads whatever is bound -- the old behaviour, not a black
-            // screen. GLES3 on Android declares it outright.
-#if defined(__ANDROID__)
-            glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-#else
-            using BindFbo = void(APIENTRY*)(GLenum, GLuint);
-            static BindFbo bind_fbo =
-                reinterpret_cast<BindFbo>(SDL_GL_GetProcAddress("glBindFramebuffer"));
-            if (bind_fbo)
-                bind_fbo(0x8CA8 /* GL_READ_FRAMEBUFFER */, 0);
-#endif
-            glReadPixels(0, 0, (int)width, (int)height, GL_RGBA, GL_UNSIGNED_BYTE, pixel_data.ptrw());
+            // It reads FBO 0, not whichever one the core left bound (GLideN64
+            // returns with one of its own current, which came out upside down).
+            //
+            // Asynchronous where the context allows: the read of THIS frame is
+            // queued and the previous frame's is returned, so the emulation
+            // thread no longer waits for the GPU to finish every frame (on the
+            // Quest's tiler that wait was the frame's whole GPU time). False is
+            // "nothing to show yet" -- keep the last texture.
+            uint32_t shown_w = width, shown_h = height;
+            if (!instance->m_video_handler->m_gl_readback.Read(width, height,
+                    instance->m_video_handler->m_hw_context_type == RETRO_HW_CONTEXT_OPENGLES2 ||
+                        (instance->m_video_handler->m_hw_context_type == RETRO_HW_CONTEXT_OPENGLES_VERSION &&
+                         instance->m_video_handler->m_hw_version_major < 3),
+                    pixel_data, shown_w, shown_h, &instance->m_video_handler->m_transfer_stats))
+                return;
+            width = shown_w;
+            height = shown_h;
 #endif
         }
 
@@ -303,8 +314,48 @@ void VideoHandler::DeInit()
     DestroyHwRenderContext();
 }
 
+bool VideoHandler::UsesGlReadback() const
+{
+#if defined(__APPLE__)
+    return false;
+#else
+    if (!m_context_reset || m_vulkan_ctx)
+        return false;
+#ifdef _WIN32
+    if (m_d3d11_ctx || m_d3d12_ctx)
+        return false;
+#endif
+    switch (m_hw_context_type)
+    {
+    case RETRO_HW_CONTEXT_OPENGL:
+    case RETRO_HW_CONTEXT_OPENGL_CORE:
+    case RETRO_HW_CONTEXT_OPENGLES2:
+    case RETRO_HW_CONTEXT_OPENGLES3:
+    case RETRO_HW_CONTEXT_OPENGLES_VERSION:
+        return true;
+    default:
+        return false;
+    }
+#endif
+}
+
+bool VideoHandler::GlContextCurrent() const
+{
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+    return m_sdl_gl_context && SDL_GL_GetCurrentContext() == m_sdl_gl_context;
+#elif defined(__ANDROID__)
+    return m_egl_context != EGL_NO_CONTEXT && eglGetCurrentContext() == m_egl_context;
+#else
+    return false;
+#endif
+}
+
 void VideoHandler::DestroyHwRenderContext()
 {
+    // Before the context goes: its buffers and fences die with it, but are
+    // freed properly when this thread still has it current.
+    m_gl_readback.Release(GlContextCurrent());
+
     // Destroy Vulkan context before platform-specific GL teardown.
     if (m_vulkan_ctx)
     {

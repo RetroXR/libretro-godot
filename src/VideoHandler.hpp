@@ -19,6 +19,7 @@
 #include "VideoViews.hpp"
 #include "VulkanContext.hpp"
 #include "VideoTransferStats.hpp"
+#include "GlReadback.hpp"
 #include <godot_cpp/variant/dictionary.hpp>
 
 namespace Xenu
@@ -157,6 +158,13 @@ public:
 
 private:
     VideoTransferStats m_transfer_stats;
+    // Emulation-thread only, like the GL context it reads from.
+    GlReadback m_gl_readback;
+
+    /// A GL core's frame is read through m_gl_readback (no Vulkan/D3D context).
+    bool UsesGlReadback() const;
+    /// Whether this thread has OUR GL context current, so GL objects may be freed.
+    bool GlContextCurrent() const;
     // Size of the frame the emulation thread produced last. Emulation-thread
     // state: it decides there whether a frame needs a new texture or fits the
     // existing one. The main thread must not read it to size a queued frame:
