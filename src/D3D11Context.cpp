@@ -11,6 +11,7 @@
 #include <dxgi1_2.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 
 using namespace godot;
@@ -228,18 +229,24 @@ bool D3D11Context::WaitQuery(ID3D11Query* query)
 {
     if (!query)
         return true;
-    // A copy queued a whole emulated frame ago: normally finished already.
-    for (int spins = 0; spins < 100000; ++spins)
+    // A copy queued a whole emulated frame ago: normally finished already. Bounded
+    // by TIME, not a spin count: with four machines loading the GPU a spin count
+    // ran out on a copy that was merely late (measured), and a slot given up on
+    // stays busy. Two seconds, as the D3D12 fence wait, means a GPU that is gone.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    for (int spins = 0;; ++spins)
     {
         const HRESULT hr = m_context->GetData(query, nullptr, 0, spins == 0 ? D3D11_ASYNC_GETDATA_DONOTFLUSH : 0);
         if (hr == S_OK)
             return true;
         if (FAILED(hr))
             return false;
+        if (std::chrono::steady_clock::now() >= deadline)
+            break;
         if (spins > 64)
-            Sleep(0);
+            Sleep(spins > 1024 ? 1 : 0);
     }
-    LogWarning("D3D11: a copy into the shared ring never finished; frame dropped");
+    LogWarning("D3D11: a copy into the shared ring did not finish within 2 s; frame dropped");
     return false;
 }
 

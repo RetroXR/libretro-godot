@@ -856,8 +856,31 @@ bool VideoHandler::ReinitHwRenderContext(int32_t width, int32_t height)
     if (!m_context_reset)
         return true;
 
+    // The shared ring dies with the producer's context (its imports are freed
+    // in DestroyHwRenderContext). Retire Godot's side too and forget the
+    // request, or a rebuilt context of the same size never asks again and the
+    // old ring is never freed. A late answer for the old request is then
+    // stale (its generation no longer matches) and handed back.
+    uint32_t ring_generation = m_gl_readback.RingGeneration();
+    if (m_vulkan_ctx)
+        ring_generation = m_vulkan_ctx->RingGeneration();
+#ifdef _WIN32
+    if (m_d3d11_ctx)
+        ring_generation = m_d3d11_ctx->RingGeneration();
+    if (m_d3d12_ctx)
+        ring_generation = m_d3d12_ctx->RingGeneration();
+#endif
     NotifyContextDestroy(true);
     DestroyHwRenderContext();
+    if (ring_generation != 0 || m_ring_requested != 0)
+    {
+        Log("[SharedFrames] hardware context rebuilt at " + std::to_string(width) + "x" + std::to_string(height)
+            + ": ring " + std::to_string(ring_generation) + " retired, a new one is asked for");
+        if (ring_generation != 0)
+            if (Wrapper* wrapper = Wrapper::GetCurrentThreadWrapper())
+                wrapper->RunOnMainThread([this, ring_generation]() { RetireSharedRingOnMain(ring_generation); });
+        m_ring_requested = 0;
+    }
     return InitHwRenderContext(width, height);
 }
 
