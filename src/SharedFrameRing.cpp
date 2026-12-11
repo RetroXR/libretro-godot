@@ -499,7 +499,9 @@ Ref<Image> SharedFrameRing::ReadBack(int slot) const
     // The shared state keeps the queued work safe whatever happens to this call.
     struct State
     {
-        bool ran = false;
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool done = false;
         Ref<Image> image;
     };
     auto state = std::make_shared<State>();
@@ -507,7 +509,17 @@ Ref<Image> SharedFrameRing::ReadBack(int slot) const
     const uint32_t width = m_width, height = m_height;
     const bool bgra = m_bgra;
     OnRenderThread([state, src, width, height, slot, bgra]() {
-        state->ran = true;
+        // Marked done however this ends, so the caller never waits out its timeout.
+        struct Done
+        {
+            State* s;
+            ~Done()
+            {
+                std::lock_guard<std::mutex> lock(s->mutex);
+                s->done = true;
+                s->cv.notify_all();
+            }
+        } done{ state.get() };
         RenderingServer* rs = RenderingServer::get_singleton();
         RenderingDevice* rd = rs ? rs->get_rendering_device() : nullptr;
         if (!rd)
@@ -543,19 +555,27 @@ Ref<Image> SharedFrameRing::ReadBack(int slot) const
         Log("[SharedFrames] readback of slot " + std::to_string(slot) + ": copy " + std::to_string(static_cast<int>(copied))
             + ", " + std::to_string(data.size()) + " bytes, sample sum " + std::to_string(sum));
         if (copied == OK && data.size() >= static_cast<int64_t>(width) * height * 4)
-            state->image = Image::create_from_data(static_cast<int32_t>(width), static_cast<int32_t>(height), false,
-                                                   Image::FORMAT_RGBA8, data);
+        {
+            Ref<Image> image = Image::create_from_data(static_cast<int32_t>(width), static_cast<int32_t>(height),
+                                                       false, Image::FORMAT_RGBA8, data);
+            std::lock_guard<std::mutex> lock(state->mutex);
+            state->image = image;
+        }
     });
-    if (!state->ran)
+    // Queued (a Quest's render thread is its own too, measured): get the queue
+    // moving, then wait for THIS readback's own signal. force_sync() alone is
+    // not a wait there: it flushes on the calling thread, and returned at once
+    // while the render thread was mid-flush (LittleBigPlanet, measured: the
+    // readback finished 1 ms after the caller had given up). A savestate's
+    // thumbnail is worth one stall; nothing per-frame comes through here.
+    if (RenderingServer* rs = RenderingServer::get_singleton())
+        rs->force_sync();
+    std::unique_lock<std::mutex> lock(state->mutex);
+    if (!state->cv.wait_for(lock, std::chrono::milliseconds(1000), [&]() { return state->done; }))
     {
-        // Queued (the Quest renders on a thread of its own too, measured): wait
-        // for the render thread to work through its queue. A savestate's
-        // thumbnail is worth one stall; nothing per-frame comes through here.
-        if (RenderingServer* rs = RenderingServer::get_singleton())
-            rs->force_sync();
+        LogWarning("[SharedFrames] readback did not finish within 1 s: no picture this time");
+        return Ref<Image>();
     }
-    if (!state->ran)
-        LogWarning("[SharedFrames] readback did not run on the render thread: no picture this time");
     return state->image;
 }
 
