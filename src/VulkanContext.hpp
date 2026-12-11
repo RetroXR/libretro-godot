@@ -4,6 +4,8 @@
 #include <libretro_vulkan.h>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 
+#include <array>
+#include <atomic>
 #include <cstdint>
 #include <mutex>
 #include <vector>
@@ -38,12 +40,24 @@ public:
     /// frame). This still submits core-provided command buffers, waits the
     /// set_image semaphores once, returns queue-family ownership, and signals
     /// the semaphore requested by set_signal_semaphore.
-    void CompleteFrameWithoutReadback();
-    /// False when no frame was produced: no image published, an allocation
-    /// failed, or an earlier submit is still in flight. `out` is meaningless
-    /// then and must not be uploaded: the caller pre-sizes it, so its contents
-    /// are uninitialized rather than merely stale.
-    [[nodiscard]] bool ReadbackToPixels(uint32_t width, uint32_t height, godot::PackedByteArray& out, VideoTransferStats* stats = nullptr);
+    ///
+    /// The copy of the frame BEFORE may still be waiting to be shown: with
+    /// `deliver` it is returned (true, `out`/`out_w`/`out_h` set), so a duped
+    /// frame shows the latest picture; without (a rollback replay) it is dropped.
+    bool CompleteFrameWithoutReadback(bool deliver, godot::PackedByteArray& out,
+                                      uint32_t& out_w, uint32_t& out_h,
+                                      VideoTransferStats* stats = nullptr);
+    /// Queue the copy of this refresh's image and return the PREVIOUS refresh's
+    /// copy, which has had a whole emulated frame to finish: the emulation thread
+    /// no longer waits for the GPU to complete the frame it just drew. One frame
+    /// of display latency is the price; XENU_SYNC_READBACK=1 returns this frame
+    /// instead (ReadbackMode.hpp). True with `out`/`out_w`/`out_h` set when a
+    /// frame is ready; false when there is none (the first refresh, no image
+    /// published, a format we cannot convert, a timed-out submit) and the
+    /// caller keeps its last texture.
+    [[nodiscard]] bool ReadbackToPixels(uint32_t width, uint32_t height, godot::PackedByteArray& out,
+                                        uint32_t& out_w, uint32_t& out_h,
+                                        VideoTransferStats* stats = nullptr);
 
     retro_hw_render_interface_vulkan* GetInterface()
     {
@@ -73,8 +87,44 @@ private:
         bool                        image_retracted  = false;
     };
 
-    bool CreateStagingBuffer(VkDeviceSize size);
-    void DestroyStagingBuffer();
+    /// One per sync index. A refresh records and submits into the slot of the
+    /// current index, then reads back the OTHER slot (the previous refresh) and
+    /// moves the index on. So by the time a core runs a frame at index i, the
+    /// work the frontend last submitted at i has been waited for: RetroArch's
+    /// guarantee (it waits in acquire before retro_run), which cores that never
+    /// call wait_sync_index rely on.
+    struct Slot
+    {
+        VkCommandBuffer cmd          = VK_NULL_HANDLE;
+        /// Created signalled: wait_sync_index waits on it before anything was
+        /// ever submitted, and an unsignalled fence would hang that wait.
+        VkFence         fence        = VK_NULL_HANDLE;
+        /// A submit with `fence` is in flight; cmd, fence and staging buffer
+        /// must not be reused until WaitSlotLocked says it has finished.
+        bool            pending      = false;
+        VkBuffer        staging_buf  = VK_NULL_HANDLE;
+        VkDeviceMemory  staging_mem  = VK_NULL_HANDLE;
+        VkDeviceSize    staging_size = 0;
+        /// The submit copied a frame into the staging buffer, not yet shown.
+        bool            has_pixels   = false;
+        uint32_t        width        = 0;
+        uint32_t        height       = 0;
+        VkFormat        format       = VK_FORMAT_UNDEFINED;
+    };
+    static constexpr uint32_t kSlotCount = 2;
+
+    bool CreateStagingBuffer(Slot& slot, VkDeviceSize size);
+    void DestroyStagingBuffer(Slot& slot);
+    /// Requires m_fence_mutex. Read `slot`'s staging buffer into `out`
+    /// (converting to RGBA8) once its submit has finished.
+    bool CopyOutLocked(Slot& slot, godot::PackedByteArray& out, uint32_t& out_w,
+                       uint32_t& out_h, VideoTransferStats* stats);
+    /// Requires m_fence_mutex. After this refresh's submit into `current`: hand
+    /// over the frame to show (the other slot's, or `current`'s own when
+    /// readbacks are synchronous, or none without `deliver`), make sure the
+    /// other slot's work has finished, and advance the sync index.
+    bool FinishRefreshLocked(Slot& current, bool deliver, godot::PackedByteArray& out,
+                             uint32_t& out_w, uint32_t& out_h, VideoTransferStats* stats);
     bool FindMemoryType(uint32_t type_filter, VkMemoryPropertyFlags properties,
                         uint32_t& memory_type);
 
@@ -86,14 +136,15 @@ private:
                                      VkImageLayout layout,
                                      const VkImageSubresourceRange& range,
                                      uint32_t src_queue_family,
-                                     bool detached = false);
+                                     Slot& slot, bool detached = false);
 
-    /// Requires m_fence_mutex held. True when no readback submit is outstanding, so
-    /// the fence, the command buffer and the staging buffer are safe to reuse.
+    /// Requires m_fence_mutex held. True when no submit is outstanding on `slot`,
+    /// so its fence, command buffer and staging buffer are safe to reuse.
     /// False means one is STILL RUNNING and the caller must leave all three
-    /// alone; m_readback_pending stays set so the next attempt waits again
-    /// rather than resetting objects the GPU is reading.
-    [[nodiscard]] bool WaitReadbackFenceLocked();
+    /// alone; `slot.pending` stays set so the next attempt waits again rather
+    /// than resetting objects the GPU is reading. Also reaps the detached
+    /// recovery fences.
+    [[nodiscard]] bool WaitSlotLocked(Slot& slot);
 
     /// Ask the driver what actually killed the device, via VK_EXT_device_fault.
     /// A bare VK_ERROR_DEVICE_LOST says only "something died"; this returns the
@@ -113,10 +164,14 @@ private:
     VkQueue          m_queue        = VK_NULL_HANDLE;
     uint32_t         m_queue_family = 0;
     VkCommandPool    m_cmd_pool     = VK_NULL_HANDLE;
-    VkCommandBuffer  m_cmd_buf      = VK_NULL_HANDLE;
-    VkFence          m_fence        = VK_NULL_HANDLE;
+    std::array<Slot, kSlotCount> m_slots{};
+    /// What get_sync_index answers. Moves on at the end of every video_refresh;
+    /// read by the core from any thread.
+    std::atomic<uint32_t> m_sync_index{0};
+    /// XENU_SYNC_READBACK, read at Init.
+    bool m_sync_readback = false;
     /// Fences for timeout-recovery submissions. Those submissions cannot use
-    /// m_fence because it still belongs to the timed-out readback.
+    /// a slot's fence because it still belongs to the timed-out readback.
     std::vector<VkFence> m_completion_fences;
 
     // Guards every m_fence reset/submit/wait as one unit. Resetting a fence
@@ -124,11 +179,6 @@ private:
     // Adreno drops the wakeup, so the waiter never returns.
     // Lock order is m_fence_mutex -> m_queue_mutex, never the reverse.
     std::mutex m_fence_mutex;
-    bool       m_readback_pending = false;
-
-    VkBuffer       m_staging_buf  = VK_NULL_HANDLE;
-    VkDeviceMemory m_staging_mem  = VK_NULL_HANDLE;
-    VkDeviceSize   m_staging_size = 0;
 
     // Guards the current image state below. Both SetImage and ReadbackToPixels
     // normally run on the emulation thread (ReadbackToPixels is called from

@@ -26,12 +26,14 @@ void VulkanContext::SetImage(const retro_vulkan_image*, uint32_t,
 {
 }
 
-void VulkanContext::CompleteFrameWithoutReadback()
+bool VulkanContext::CompleteFrameWithoutReadback(bool, godot::PackedByteArray&,
+                                                 uint32_t&, uint32_t&, VideoTransferStats*)
 {
+    return false;
 }
 
-bool VulkanContext::ReadbackToPixels(uint32_t, uint32_t,
-                                     godot::PackedByteArray&, VideoTransferStats*)
+bool VulkanContext::ReadbackToPixels(uint32_t, uint32_t, godot::PackedByteArray&,
+                                     uint32_t&, uint32_t&, VideoTransferStats*)
 {
     return false;
 }

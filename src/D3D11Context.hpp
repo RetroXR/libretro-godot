@@ -6,10 +6,13 @@
 #include <libretro_d3d11.h>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 
+#include <array>
 #include <cstdint>
 
 namespace Xenu
 {
+struct VideoTransferStats;
+
 
 /// Owns the D3D11 device handed to a RETRO_HW_CONTEXT_D3D11 core.
 ///
@@ -24,9 +27,19 @@ public:
     bool Init();
     void Destroy();
 
-    /// Copy the core's current frame into `out` as RGBA8. Runs on the
-    /// emulation thread, which is the thread that owns the immediate context.
-    void ReadbackToPixels(uint32_t width, uint32_t height, godot::PackedByteArray& out);
+    /// Copy the core's current frame into a staging texture and return the
+    /// PREVIOUS refresh's copy as RGBA8 (ReadbackMode.hpp: one frame late, so
+    /// the emulation thread no longer waits for the GPU to finish this frame;
+    /// XENU_SYNC_READBACK=1 returns this one). True with `out`/`out_w`/`out_h`
+    /// set when there is a frame to show. Runs on the emulation thread, which
+    /// is the thread that owns the immediate context.
+    bool ReadbackToPixels(uint32_t width, uint32_t height, godot::PackedByteArray& out,
+                          uint32_t& out_w, uint32_t& out_h, VideoTransferStats* stats);
+    /// A duplicated refresh: the copy still waiting to be shown, if any.
+    bool TakePending(godot::PackedByteArray& out, uint32_t& out_w, uint32_t& out_h,
+                     VideoTransferStats* stats);
+    /// A rollback replay: drop the copy waiting to be shown.
+    void Discard();
 
     retro_hw_render_interface_d3d11* GetInterface()
     {
@@ -34,19 +47,33 @@ public:
     }
 
 private:
-    bool EnsureStaging(uint32_t width, uint32_t height, DXGI_FORMAT format);
+    /// Two staging textures: a refresh copies into one and reads the other.
+    struct Slot
+    {
+        ID3D11Texture2D* staging    = nullptr;
+        uint32_t         tex_width  = 0;
+        uint32_t         tex_height = 0;
+        DXGI_FORMAT      format     = DXGI_FORMAT_UNKNOWN;
+        /// Copied into, not yet shown, and the frame size it was copied for.
+        bool             has_pixels = false;
+        uint32_t         width      = 0;
+        uint32_t         height     = 0;
+    };
+
+    bool EnsureStaging(Slot& slot, uint32_t width, uint32_t height, DXGI_FORMAT format);
     void DestroyStaging();
+    bool CopyOut(Slot& slot, godot::PackedByteArray& out, uint32_t& out_w, uint32_t& out_h,
+                 VideoTransferStats* stats);
 
     bool m_initialized = false;
 
     ID3D11Device*        m_device  = nullptr;
     ID3D11DeviceContext* m_context = nullptr;
 
-    // CPU-readable copy target, resized on demand.
-    ID3D11Texture2D* m_staging        = nullptr;
-    uint32_t         m_staging_width  = 0;
-    uint32_t         m_staging_height = 0;
-    DXGI_FORMAT      m_staging_format = DXGI_FORMAT_UNKNOWN;
+    // CPU-readable copy targets, resized on demand.
+    std::array<Slot, 2> m_slots{};
+    uint32_t m_next = 0;
+    bool m_sync_readback = false;
 
     void* m_d3dcompiler = nullptr;   // HMODULE for d3dcompiler_47.dll
 

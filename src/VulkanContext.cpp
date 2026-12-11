@@ -1,6 +1,7 @@
 #include "VulkanContext.hpp"
 #include "VideoTransferStats.hpp"
 #include "Debug.hpp"
+#include "ReadbackMode.hpp"
 #include "PixelSwizzle.hpp"
 
 #include <cstring>
@@ -203,14 +204,19 @@ void VulkanContext::s_SetImage(void* handle, const retro_vulkan_image* image,
     static_cast<VulkanContext*>(handle)->SetImage(image, n_sems, sems, src_family);
 }
 
-uint32_t VulkanContext::s_GetSyncIndex(void* /*handle*/)
+uint32_t VulkanContext::s_GetSyncIndex(void* handle)
 {
-    return 0;
+    return static_cast<VulkanContext*>(handle)->m_sync_index.load(std::memory_order_acquire);
 }
 
+// Two indices, because the readback of a frame is still in flight while the
+// core draws the next (see ReadbackToPixels). A core keeps one image per set bit
+// here and rotates them by get_sync_index, so it never draws into the image the
+// frontend is still copying. Constant for the context's life: the header
+// promises a changed mask comes with an idle device.
 uint32_t VulkanContext::s_GetSyncIndexMask(void* /*handle*/)
 {
-    return 0x1;
+    return (1u << kSlotCount) - 1u;
 }
 
 void VulkanContext::s_SetCommandBuffers(void* handle, uint32_t num_cmd, const VkCommandBuffer* cmd)
@@ -234,21 +240,24 @@ void VulkanContext::s_SetCommandBuffers(void* handle, uint32_t num_cmd, const Vk
 void VulkanContext::s_WaitSyncIndex(void* handle)
 {
     auto* ctx = static_cast<VulkanContext*>(handle);
-    // The core calls this before it starts rendering into the image, to
-    // make sure nothing is still reading from it. The only GPU work WE ever
-    // submit against that image is the ReadbackToPixels copy, already
-    // tracked by m_fence. Waiting on just that (instead of a full
-    // vkDeviceWaitIdle, which stalls every queue on the entire device) gives
-    // the same guarantee without serializing the whole GPU every frame.
-    if (ctx->m_device == VK_NULL_HANDLE || ctx->m_fence == VK_NULL_HANDLE)
+    // "Waits on CPU for device activity for the current sync index to
+    // complete": the work the frontend submitted the last time this index was
+    // current (two refreshes ago). The ReadbackToPixels before this frame
+    // already waited for it while reading it back, so this normally returns at
+    // once. Never the slot in flight now: that is the other index, the image
+    // the core is NOT about to draw into. Never vkDeviceWaitIdle either, which
+    // would serialize every queue on the device every frame.
+    if (ctx->m_device == VK_NULL_HANDLE)
         return;
 
     std::lock_guard<std::mutex> lock(ctx->m_fence_mutex);
-    // The core is about to draw into the image we read from. If the wait times
-    // out the copy is still in flight, but this callback has no way to say so:
-    // returning without waiting is what the core takes as a yes. Report it
+    Slot& slot = ctx->m_slots[ctx->m_sync_index.load(std::memory_order_acquire) % kSlotCount];
+    if (slot.fence == VK_NULL_HANDLE)
+        return;
+    // If the wait times out the copy is still in flight, but this callback has
+    // no way to say so: returning is what the core takes as a yes. Report it
     // rather than swallow it.
-    if (!ctx->WaitReadbackFenceLocked() && ctx->m_readback_pending)
+    if (!ctx->WaitSlotLocked(slot) && slot.pending)
         LogWarning("VulkanContext: core is reusing the image while our copy is "
                    "still running; expect a torn frame.");
 }
@@ -1030,28 +1039,36 @@ bool VulkanContext::Init(retro_hw_render_context_negotiation_interface_vulkan* n
         return false;
     }
 
-    VkCommandBufferAllocateInfo cbai{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
-    cbai.commandPool        = m_cmd_pool;
-    cbai.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    cbai.commandBufferCount = 1;
-
-    if (vkAllocateCommandBuffers(m_device, &cbai, &m_cmd_buf) != VK_SUCCESS)
-    {
-        LogError("VulkanContext: vkAllocateCommandBuffers failed.");
-        return false;
-    }
-
-    // ---- Fence ----
-    // Pre-signaled: s_WaitSyncIndex waits on this fence, and the core calls
+    // ---- One command buffer and fence per sync index ----
+    // Fences pre-signaled: s_WaitSyncIndex waits on them, and the core calls
     // it before the FIRST frame too, when nothing has been submitted yet, and
     // an unsignaled fence would hang that first wait forever.
-    VkFenceCreateInfo fci{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
-    fci.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-    if (vkCreateFence(m_device, &fci, nullptr, &m_fence) != VK_SUCCESS)
+    for (Slot& slot : m_slots)
     {
-        LogError("VulkanContext: vkCreateFence failed.");
-        return false;
+        VkCommandBufferAllocateInfo cbai{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
+        cbai.commandPool        = m_cmd_pool;
+        cbai.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        cbai.commandBufferCount = 1;
+        if (vkAllocateCommandBuffers(m_device, &cbai, &slot.cmd) != VK_SUCCESS)
+        {
+            LogError("VulkanContext: vkAllocateCommandBuffers failed.");
+            return false;
+        }
+
+        VkFenceCreateInfo fci{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+        fci.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+        if (vkCreateFence(m_device, &fci, nullptr, &slot.fence) != VK_SUCCESS)
+        {
+            LogError("VulkanContext: vkCreateFence failed.");
+            return false;
+        }
     }
+    m_sync_index.store(0, std::memory_order_release);
+    m_sync_readback = SyncReadbackForced();
+    Log(m_sync_readback
+        ? "VulkanContext: readback synchronous (XENU_SYNC_READBACK is set)"
+        : "VulkanContext: readback asynchronous, " + std::to_string(kSlotCount)
+          + " sync indices, each frame shown one refresh late");
 
     // ---- Fill retro_hw_render_interface_vulkan ----
     m_interface.interface_type       = RETRO_HW_RENDER_INTERFACE_VULKAN;
@@ -1096,23 +1113,23 @@ void VulkanContext::Destroy()
     if (m_device != VK_NULL_HANDLE)
         vkDeviceWaitIdle(m_device);
 
-    DestroyStagingBuffer();
-
     for (VkFence fence : m_completion_fences)
         vkDestroyFence(m_device, fence, nullptr);
     m_completion_fences.clear();
 
-    if (m_fence != VK_NULL_HANDLE)
+    for (Slot& slot : m_slots)
     {
-        vkDestroyFence(m_device, m_fence, nullptr);
-        m_fence = VK_NULL_HANDLE;
+        DestroyStagingBuffer(slot);
+        if (slot.fence != VK_NULL_HANDLE)
+            vkDestroyFence(m_device, slot.fence, nullptr);
+        // Command buffers go with the pool below.
+        slot = Slot{};
     }
 
     if (m_cmd_pool != VK_NULL_HANDLE)
     {
         vkDestroyCommandPool(m_device, m_cmd_pool, nullptr);
         m_cmd_pool = VK_NULL_HANDLE;
-        m_cmd_buf  = VK_NULL_HANDLE;
     }
 
     // Let the negotiation interface clean up any auxiliary resources it owns.
@@ -1192,7 +1209,7 @@ void VulkanContext::Destroy()
     // inheriting a pending readback or a stale image handle.
     m_gpu              = VK_NULL_HANDLE;
     m_queue            = VK_NULL_HANDLE;
-    m_readback_pending = false;
+    m_sync_index.store(0, std::memory_order_release);
     m_current_vk_image = VK_NULL_HANDLE;
     m_wait_semaphores.clear();
     m_pending_command_buffers.clear();
@@ -1268,7 +1285,7 @@ VulkanContext::FrameWork VulkanContext::TakeFrameWork(
 bool VulkanContext::SubmitFrameCompletionLocked(
     FrameWork&& work, VkImage image, VkImageLayout layout,
     const VkImageSubresourceRange& range, uint32_t src_queue_family,
-    bool detached)
+    Slot& slot, bool detached)
 {
     const bool has_core_commands = !work.command_buffers.empty();
     const bool need_qfot = work.newly_published && !has_core_commands &&
@@ -1281,10 +1298,10 @@ bool VulkanContext::SubmitFrameCompletionLocked(
 
     if (need_qfot)
     {
-        VkCommandBuffer completion_cmd = m_cmd_buf;
+        VkCommandBuffer completion_cmd = slot.cmd;
         if (detached)
         {
-            // m_cmd_buf still belongs to the timed-out submission. Allocate a
+            // slot.cmd still belongs to the timed-out submission. Allocate a
             // fresh command buffer and leave it owned by the pool until context
             // teardown; freeing it before this queued recovery runs would be the
             // same lifetime bug we are avoiding here.
@@ -1363,7 +1380,7 @@ bool VulkanContext::SubmitFrameCompletionLocked(
         submit.signalSemaphoreCount == 0)
         return true;
 
-    VkFence submit_fence = m_fence;
+    VkFence submit_fence = slot.fence;
     if (detached)
     {
         VkFenceCreateInfo fence_info{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
@@ -1398,23 +1415,30 @@ bool VulkanContext::SubmitFrameCompletionLocked(
     if (detached)
         m_completion_fences.push_back(submit_fence);
     else
-        m_readback_pending = true;
+        slot.pending = true;
     return true;
 }
 
-void VulkanContext::CompleteFrameWithoutReadback()
+bool VulkanContext::CompleteFrameWithoutReadback(bool deliver, PackedByteArray& out,
+                                                 uint32_t& out_w, uint32_t& out_h,
+                                                 VideoTransferStats* stats)
 {
     std::unique_lock<std::mutex> fence_lock(m_fence_mutex);
+    Slot& slot = m_slots[m_sync_index.load(std::memory_order_acquire) % kSlotCount];
     VkImage image;
     VkFormat format;
     VkImageLayout layout;
     VkImageSubresourceRange range;
     uint32_t src_queue_family;
-    const bool previous_complete = WaitReadbackFenceLocked();
+    const bool slot_free = WaitSlotLocked(slot);
     FrameWork work = TakeFrameWork(image, format, layout, range, src_queue_family);
 
     SubmitFrameCompletionLocked(std::move(work), image, layout, range,
-                                src_queue_family, !previous_complete);
+                                src_queue_family, slot, !slot_free);
+    // Nothing of this refresh to show; the previous one's copy may be.
+    if (slot_free)
+        slot.has_pixels = false;
+    return FinishRefreshLocked(slot, deliver, out, out_w, out_h, stats);
 }
 
 // ---------------------------------------------------------------------------
@@ -1422,10 +1446,12 @@ void VulkanContext::CompleteFrameWithoutReadback()
 // to a PackedByteArray.  Replaces glReadPixels for Vulkan cores.
 // ---------------------------------------------------------------------------
 
-bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByteArray& out, VideoTransferStats* stats)
+bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByteArray& out,
+                                     uint32_t& out_w, uint32_t& out_h, VideoTransferStats* stats)
 {
     VideoTransferTimer total_timer(stats, VideoTransferStats::READBACK_TOTAL);
     std::unique_lock<std::mutex> fence_lock(m_fence_mutex);
+    Slot& slot = m_slots[m_sync_index.load(std::memory_order_acquire) % kSlotCount];
 
     // Nothing that owns the command buffer, fence or staging allocation may be
     // touched until the previous submission has completed. In particular this
@@ -1439,7 +1465,9 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
     bool previous_complete;
     {
         VideoTransferTimer wait_timer(stats, VideoTransferStats::READBACK_WAIT);
-        previous_complete = WaitReadbackFenceLocked();
+        // This slot's last submit was two refreshes ago and was waited for
+        // by the refresh after it, so this is normally free.
+        previous_complete = WaitSlotLocked(slot);
     }
     FrameWork work = TakeFrameWork(image, format, layout, range, src_family);
     if (!previous_complete)
@@ -1449,8 +1477,8 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
         // recovery resources so a transient timeout cannot strand the core's
         // input or output semaphores.
         SubmitFrameCompletionLocked(std::move(work), image, layout, range,
-                                    src_family, true);
-        return false;
+                                    src_family, slot, true);
+        return FinishRefreshLocked(slot, true, out, out_w, out_h, stats);
     }
 
     // A second refresh without set_image sees no wait semaphores and performs
@@ -1472,8 +1500,9 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
                        "image set and none retracted; keeping the last frame. "
                        "Further occurrences are not logged.");
         }
-        SubmitFrameCompletionLocked(std::move(work), image, layout, range, src_family);
-        return false;
+        SubmitFrameCompletionLocked(std::move(work), image, layout, range, src_family, slot);
+        slot.has_pixels = false;
+        return FinishRefreshLocked(slot, true, out, out_w, out_h, stats);
     }
 
     if (!work.newly_published)
@@ -1482,8 +1511,9 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
         // the last uploaded texture rather than reading the image again: after
         // the first readback a cross-family image has already been released
         // back to the core and cannot legally be acquired a second time.
-        SubmitFrameCompletionLocked(std::move(work), image, layout, range, src_family);
-        return false;
+        SubmitFrameCompletionLocked(std::move(work), image, layout, range, src_family, slot);
+        slot.has_pixels = false;
+        return FinishRefreshLocked(slot, true, out, out_w, out_h, stats);
     }
 
     const bool supported_format =
@@ -1504,18 +1534,20 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
                 + std::to_string(static_cast<int>(format))
                 + "; its texel size/conversion is not implemented.");
         }
-        SubmitFrameCompletionLocked(std::move(work), image, layout, range, src_family);
-        return false;
+        SubmitFrameCompletionLocked(std::move(work), image, layout, range, src_family, slot);
+        slot.has_pixels = false;
+        return FinishRefreshLocked(slot, true, out, out_w, out_h, stats);
     }
 
     const VkDeviceSize needed = (VkDeviceSize)width * height * 4u;
-    if (m_staging_size < needed)
+    if (slot.staging_size < needed)
     {
-        DestroyStagingBuffer();
-        if (!CreateStagingBuffer(needed))
+        DestroyStagingBuffer(slot);
+        if (!CreateStagingBuffer(slot, needed))
         {
-            SubmitFrameCompletionLocked(std::move(work), image, layout, range, src_family);
-            return false;
+            SubmitFrameCompletionLocked(std::move(work), image, layout, range, src_family, slot);
+            slot.has_pixels = false;
+            return FinishRefreshLocked(slot, true, out, out_w, out_h, stats);
         }
     }
 
@@ -1523,12 +1555,13 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
     VkCommandBufferBeginInfo cbbi{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
     cbbi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
 
-    if (vkResetCommandBuffer(m_cmd_buf, 0) != VK_SUCCESS ||
-        vkBeginCommandBuffer(m_cmd_buf, &cbbi) != VK_SUCCESS)
+    if (vkResetCommandBuffer(slot.cmd, 0) != VK_SUCCESS ||
+        vkBeginCommandBuffer(slot.cmd, &cbbi) != VK_SUCCESS)
     {
         LogError("VulkanContext: failed to begin readback command buffer.");
-        SubmitFrameCompletionLocked(std::move(work), image, layout, range, src_family);
-        return false;
+        SubmitFrameCompletionLocked(std::move(work), image, layout, range, src_family, slot);
+        slot.has_pixels = false;
+        return FinishRefreshLocked(slot, true, out, out_w, out_h, stats);
     }
 
     // GENERAL is a contract, not just another layout. libretro_vulkan.h: "if
@@ -1577,7 +1610,7 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
         barrier.image               = image;
         barrier.subresourceRange    = range;
 
-        vkCmdPipelineBarrier(m_cmd_buf,
+        vkCmdPipelineBarrier(slot.cmd,
             VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
             VK_PIPELINE_STAGE_TRANSFER_BIT,
             0, 0, nullptr, 0, nullptr, 1, &barrier);
@@ -1597,7 +1630,7 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
     copy.imageOffset = { 0, 0, 0 };
     copy.imageExtent = { width, height, 1 };
 
-    vkCmdCopyImageToBuffer(m_cmd_buf, image, copy_layout, m_staging_buf, 1, &copy);
+    vkCmdCopyImageToBuffer(slot.cmd, image, copy_layout, slot.staging_buf, 1, &copy);
 
     // Release half, plus the restore transition if one is due.
     if ((need_layout_transition && can_restore_layout) || need_qfot)
@@ -1614,10 +1647,23 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
         barrier.image               = image;
         barrier.subresourceRange    = range;
 
-        vkCmdPipelineBarrier(m_cmd_buf,
+        vkCmdPipelineBarrier(slot.cmd,
             VK_PIPELINE_STAGE_TRANSFER_BIT,
             VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
             0, 0, nullptr, 0, nullptr, 1, &barrier);
+    }
+    else
+    {
+        // No restore or ownership transfer is due (a GENERAL image, or one
+        // already in the copy's layout), but the copy's read must still come
+        // before anything later on this queue writes the image: nothing waits
+        // for the copy on the CPU any more, and a core that draws every frame
+        // into one image submits its next frame right behind this. An
+        // execution dependency is all a write-after-read needs.
+        vkCmdPipelineBarrier(slot.cmd,
+            VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+            0, 0, nullptr, 0, nullptr, 0, nullptr);
     }
 
     // Staging buffer host-read barrier
@@ -1626,25 +1672,26 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
     buf_barrier.dstAccessMask       = VK_ACCESS_HOST_READ_BIT;
     buf_barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     buf_barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    buf_barrier.buffer              = m_staging_buf;
+    buf_barrier.buffer              = slot.staging_buf;
     buf_barrier.offset              = 0;
     buf_barrier.size                = needed;
 
-    vkCmdPipelineBarrier(m_cmd_buf,
+    vkCmdPipelineBarrier(slot.cmd,
         VK_PIPELINE_STAGE_TRANSFER_BIT,
         VK_PIPELINE_STAGE_HOST_BIT,
         0, 0, nullptr, 1, &buf_barrier, 0, nullptr);
 
-    if (vkEndCommandBuffer(m_cmd_buf) != VK_SUCCESS)
+    if (vkEndCommandBuffer(slot.cmd) != VK_SUCCESS)
     {
         LogError("VulkanContext: failed to end readback command buffer.");
-        SubmitFrameCompletionLocked(std::move(work), image, layout, range, src_family);
-        return false;
+        SubmitFrameCompletionLocked(std::move(work), image, layout, range, src_family, slot);
+        slot.has_pixels = false;
+        return FinishRefreshLocked(slot, true, out, out_w, out_h, stats);
     }
 
-    // ---- Submit + wait ----
+    // ---- Submit (the wait is a refresh later, in FinishRefreshLocked) ----
     std::vector<VkCommandBuffer> submit_commands = work.command_buffers;
-    submit_commands.push_back(m_cmd_buf);
+    submit_commands.push_back(slot.cmd);
     const bool wait_on_image = !has_core_commands && !work.wait_semaphores.empty();
     std::vector<VkPipelineStageFlags> wait_stages(
         wait_on_image ? work.wait_semaphores.size() : 0,
@@ -1667,7 +1714,7 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
         si.pSignalSemaphores    = &work.signal_semaphore;
     }
 
-    if (vkResetFences(m_device, 1, &m_fence) != VK_SUCCESS)
+    if (vkResetFences(m_device, 1, &slot.fence) != VK_SUCCESS)
     {
         LogError("VulkanContext: failed to reset readback fence.");
         return false;
@@ -1675,7 +1722,7 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
     VkResult submit_result = VK_SUCCESS;
     {
         std::lock_guard<std::mutex> queue_lock(m_queue_mutex);
-        submit_result = vkQueueSubmit(m_queue, 1, &si, m_fence);
+        submit_result = vkQueueSubmit(m_queue, 1, &si, slot.fence);
     }
 
     // Only claim a pending readback if one is actually in flight. Setting the
@@ -1690,24 +1737,77 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
             DumpDeviceFault();
         // The readback command may be what failed validation. Still try to
         // consume the core work and complete its synchronization without it.
-        SubmitFrameCompletionLocked(std::move(work), image, layout, range, src_family);
-        return false;
+        SubmitFrameCompletionLocked(std::move(work), image, layout, range, src_family, slot);
+        slot.has_pixels = false;
+        return FinishRefreshLocked(slot, true, out, out_w, out_h, stats);
     }
-    m_readback_pending = true;
+    slot.pending    = true;
+    slot.has_pixels = true;
+    slot.width      = width;
+    slot.height     = height;
+    slot.format     = format;
+    return FinishRefreshLocked(slot, true, out, out_w, out_h, stats);
+}
 
+bool VulkanContext::FinishRefreshLocked(Slot& current, bool deliver, PackedByteArray& out,
+                                        uint32_t& out_w, uint32_t& out_h, VideoTransferStats* stats)
+{
+    const uint32_t index = m_sync_index.load(std::memory_order_acquire) % kSlotCount;
+    Slot& other = m_slots[(index + 1) % kSlotCount];
+    bool shown = false;
+
+    if (m_sync_readback)
+    {
+        // The control leg: wait for THIS refresh's copy and show it, as every
+        // readback did before. Nothing of the other slot is left to show.
+        other.has_pixels = false;
+        if (deliver && current.has_pixels)
+            shown = CopyOutLocked(current, out, out_w, out_h, stats);
+        current.has_pixels = false;
+    }
+    else if (deliver && other.has_pixels)
+    {
+        // The previous refresh's copy: submitted a whole emulated frame ago, so
+        // its fence is normally signalled already.
+        shown = CopyOutLocked(other, out, out_w, out_h, stats);
+    }
+    other.has_pixels = false;
+
+    // The core's next frame runs at the other index. Whatever the frontend
+    // last submitted there must be finished before it does (CopyOutLocked
+    // waited when there was a frame; a completion-only submit is waited here).
+    {
+        VideoTransferTimer wait_timer(stats, VideoTransferStats::READBACK_WAIT);
+        (void)WaitSlotLocked(other);
+    }
+    m_sync_index.store((index + 1) % kSlotCount, std::memory_order_release);
+    return shown;
+}
+
+bool VulkanContext::CopyOutLocked(Slot& slot, PackedByteArray& out, uint32_t& out_w,
+                                  uint32_t& out_h, VideoTransferStats* stats)
+{
     // Nothing below may touch the staging buffer until the copy into it has
     // finished. On a timeout the submit is still running, so abandon the frame
     // rather than read a buffer that is still being written.
     {
         VideoTransferTimer wait_timer(stats, VideoTransferStats::READBACK_WAIT);
-        if (!WaitReadbackFenceLocked())
+        if (!WaitSlotLocked(slot))
             return false;
     }
 
     VideoTransferTimer copy_timer(stats, VideoTransferStats::READBACK_COPY);
+    const uint32_t width  = slot.width;
+    const uint32_t height = slot.height;
+    const VkFormat format = slot.format;
+    const VkDeviceSize needed = (VkDeviceSize)width * height * 4u;
+    const size_t pixels = static_cast<size_t>(width) * height;
+    if (needed == 0 || needed > slot.staging_size)
+        return false;
+
     // ---- Map and copy to output ----
     void* mapped = nullptr;
-    VkResult map_result = vkMapMemory(m_device, m_staging_mem, 0, needed, 0, &mapped);
+    VkResult map_result = vkMapMemory(m_device, slot.staging_mem, 0, needed, 0, &mapped);
     if (map_result != VK_SUCCESS || !mapped)
     {
         LogError("VulkanContext: vkMapMemory (staging) failed: "
@@ -1723,7 +1823,7 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
     if (format == VK_FORMAT_B8G8R8A8_UNORM ||
         format == VK_FORMAT_B8G8R8A8_SRGB)
     {
-        SwizzleBgraToRgba(dst, src, width * height);
+        SwizzleBgraToRgba(dst, src, pixels);
     }
     else if (format == VK_FORMAT_R8G8B8A8_UNORM ||
              format == VK_FORMAT_R8G8B8A8_SRGB)
@@ -1735,7 +1835,7 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
     {
         // SNORM bytes are signed values, not display-ready UNORM bytes. Shift
         // [-128, 127] to [0, 255], swapping R/B for the BGRA variant.
-        SnormToRgba8(dst, src, width * height,
+        SnormToRgba8(dst, src, pixels,
                      format == VK_FORMAT_B8G8R8A8_SNORM);
     }
     // 10-bit packed, which is what a modern surface hands back when it can
@@ -1748,15 +1848,17 @@ bool VulkanContext::ReadbackToPixels(uint32_t width, uint32_t height, PackedByte
     // 2 bits rather than forced opaque, and 0b11 maps to 255 exactly.
     else if (format == VK_FORMAT_A2B10G10R10_UNORM_PACK32)
     {
-        A2b10g10r10ToRgba8(dst, src, width * height);
+        A2b10g10r10ToRgba8(dst, src, pixels);
     }
     // The same layout with red and blue the other way round; the driver chooses
     // between the two, not us.
     else if (format == VK_FORMAT_A2R10G10B10_UNORM_PACK32)
     {
-        A2r10g10b10ToRgba8(dst, src, width * height);
+        A2r10g10b10ToRgba8(dst, src, pixels);
     }
-    vkUnmapMemory(m_device, m_staging_mem);
+    vkUnmapMemory(m_device, slot.staging_mem);
+    out_w = width;
+    out_h = height;
     return true;
 }
 
@@ -1834,7 +1936,7 @@ void VulkanContext::DumpDeviceFault()
 // must not touch anything it owns.
 //
 // A timeout means the fence has not signaled precisely BECAUSE the GPU is still
-// executing that submit, so m_readback_pending must survive it. Clearing the
+// executing that submit, so slot.pending must survive it. Clearing the
 // flag would let the next frame do all three of these to live objects:
 //
 //   * vkResetFences on a fence in use by a pending submission
@@ -1844,14 +1946,14 @@ void VulkanContext::DumpDeviceFault()
 // The first two are undefined behavior; on Adreno they corrupt the ring buffer
 // and the kernel driver kills the context. The third is a plain data race that
 // shows up as corrupt scanlines rather than as an error.
-bool VulkanContext::WaitReadbackFenceLocked()
+bool VulkanContext::WaitSlotLocked(Slot& slot)
 {
-    if (m_readback_pending)
+    if (slot.pending)
     {
-        VkResult r = vkWaitForFences(m_device, 1, &m_fence, VK_TRUE, kFenceTimeoutNs);
+        VkResult r = vkWaitForFences(m_device, 1, &slot.fence, VK_TRUE, kFenceTimeoutNs);
         if (r == VK_SUCCESS)
         {
-            m_readback_pending = false;
+            slot.pending = false;
         }
         else if (r == VK_TIMEOUT)
         {
@@ -1869,12 +1971,12 @@ bool VulkanContext::WaitReadbackFenceLocked()
                 + "); the device is gone, not just slow.");
             if (r == VK_ERROR_DEVICE_LOST)
                 DumpDeviceFault();
-            m_readback_pending = false;
+            slot.pending = false;
             return false;
         }
     }
 
-    // A timeout-recovery submission uses a fresh fence because m_fence still
+    // A timeout-recovery submission uses a fresh fence because the slot's still
     // belongs to the timed-out readback. Reap those fences before reporting the
     // sync index complete; otherwise wait_sync_index could return while core
     // command buffers or an ownership-return barrier were still queued.
@@ -1906,21 +2008,21 @@ bool VulkanContext::WaitReadbackFenceLocked()
     return true;
 }
 
-bool VulkanContext::CreateStagingBuffer(VkDeviceSize size)
+bool VulkanContext::CreateStagingBuffer(Slot& slot, VkDeviceSize size)
 {
     VkBufferCreateInfo bci{ VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
     bci.size        = size;
     bci.usage       = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
-    if (vkCreateBuffer(m_device, &bci, nullptr, &m_staging_buf) != VK_SUCCESS)
+    if (vkCreateBuffer(m_device, &bci, nullptr, &slot.staging_buf) != VK_SUCCESS)
     {
         LogError("VulkanContext: vkCreateBuffer (staging) failed.");
         return false;
     }
 
     VkMemoryRequirements mem_req{};
-    vkGetBufferMemoryRequirements(m_device, m_staging_buf, &mem_req);
+    vkGetBufferMemoryRequirements(m_device, slot.staging_buf, &mem_req);
 
     // This buffer exists purely for the CPU to READ BACK from (GPU → CPU) every
     // frame. HOST_VISIBLE | HOST_COHERENT alone does not guarantee HOST_CACHED,
@@ -1952,8 +2054,8 @@ bool VulkanContext::CreateStagingBuffer(VkDeviceSize size)
              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
              memory_type))
     {
-        vkDestroyBuffer(m_device, m_staging_buf, nullptr);
-        m_staging_buf = VK_NULL_HANDLE;
+        vkDestroyBuffer(m_device, slot.staging_buf, nullptr);
+        slot.staging_buf = VK_NULL_HANDLE;
         return false;
     }
 
@@ -1961,45 +2063,45 @@ bool VulkanContext::CreateStagingBuffer(VkDeviceSize size)
     mai.allocationSize  = mem_req.size;
     mai.memoryTypeIndex = memory_type;
 
-    if (vkAllocateMemory(m_device, &mai, nullptr, &m_staging_mem) != VK_SUCCESS)
+    if (vkAllocateMemory(m_device, &mai, nullptr, &slot.staging_mem) != VK_SUCCESS)
     {
         LogError("VulkanContext: vkAllocateMemory (staging) failed.");
-        vkDestroyBuffer(m_device, m_staging_buf, nullptr);
-        m_staging_buf = VK_NULL_HANDLE;
+        vkDestroyBuffer(m_device, slot.staging_buf, nullptr);
+        slot.staging_buf = VK_NULL_HANDLE;
         return false;
     }
 
-    VkResult bind_result = vkBindBufferMemory(m_device, m_staging_buf, m_staging_mem, 0);
+    VkResult bind_result = vkBindBufferMemory(m_device, slot.staging_buf, slot.staging_mem, 0);
     if (bind_result != VK_SUCCESS)
     {
         LogError("VulkanContext: vkBindBufferMemory (staging) failed: "
             + std::to_string(bind_result));
-        vkFreeMemory(m_device, m_staging_mem, nullptr);
-        vkDestroyBuffer(m_device, m_staging_buf, nullptr);
-        m_staging_mem = VK_NULL_HANDLE;
-        m_staging_buf = VK_NULL_HANDLE;
+        vkFreeMemory(m_device, slot.staging_mem, nullptr);
+        vkDestroyBuffer(m_device, slot.staging_buf, nullptr);
+        slot.staging_mem = VK_NULL_HANDLE;
+        slot.staging_buf = VK_NULL_HANDLE;
         return false;
     }
-    m_staging_size = size;
+    slot.staging_size = size;
     return true;
 }
 
-void VulkanContext::DestroyStagingBuffer()
+void VulkanContext::DestroyStagingBuffer(Slot& slot)
 {
     if (m_device == VK_NULL_HANDLE)
         return;
 
-    if (m_staging_buf != VK_NULL_HANDLE)
+    if (slot.staging_buf != VK_NULL_HANDLE)
     {
-        vkDestroyBuffer(m_device, m_staging_buf, nullptr);
-        m_staging_buf = VK_NULL_HANDLE;
+        vkDestroyBuffer(m_device, slot.staging_buf, nullptr);
+        slot.staging_buf = VK_NULL_HANDLE;
     }
-    if (m_staging_mem != VK_NULL_HANDLE)
+    if (slot.staging_mem != VK_NULL_HANDLE)
     {
-        vkFreeMemory(m_device, m_staging_mem, nullptr);
-        m_staging_mem = VK_NULL_HANDLE;
+        vkFreeMemory(m_device, slot.staging_mem, nullptr);
+        slot.staging_mem = VK_NULL_HANDLE;
     }
-    m_staging_size = 0;
+    slot.staging_size = 0;
 }
 
 bool VulkanContext::FindMemoryType(uint32_t type_filter, VkMemoryPropertyFlags props,

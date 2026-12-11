@@ -17,6 +17,7 @@
 #endif
 
 #include "Debug.hpp"
+#include "ReadbackMode.hpp"
 
 using namespace godot;
 
@@ -118,12 +119,6 @@ void LoadFunctions()
 #endif
 }
 
-bool SyncForcedByEnvironment()
-{
-    const char* value = std::getenv("XENU_GL_SYNC_READBACK");
-    return value && value[0] != '\0' && std::strcmp(value, "0") != 0;
-}
-
 void BindReadFramebuffer()
 {
     // Read the framebuffer we HANDED the core (0), not whichever one it left
@@ -139,8 +134,8 @@ void GlReadback::Choose(bool gles2_context)
 {
     LoadFunctions();
     std::string why;
-    if (SyncForcedByEnvironment())
-        why = "XENU_GL_SYNC_READBACK is set";
+    if (SyncReadbackForced())
+        why = "XENU_SYNC_READBACK is set";
     else if (gles2_context)
         why = "a GLES2 context has no pixel buffer objects or sync objects";
     else if (!g_gl.AsyncComplete())

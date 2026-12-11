@@ -46,40 +46,26 @@ void VideoHandler::RefreshCallback(const void* data, uint32_t width, uint32_t he
         return;
     }
 
-    auto complete_vulkan_frame = [&instance]() {
-        if (instance->m_video_handler->m_vulkan_ctx)
-            instance->m_video_handler->m_vulkan_ctx->CompleteFrameWithoutReadback();
-    };
-
     // set_signal_semaphore is consumed by the next video_refresh and must be
     // signalled even for a duplicated/empty frame. Returning here without a
     // queue submission can leave the core waiting forever before its next run.
+    //
+    // A duplicated frame means "show the last one", and every hardware readback
+    // returns the frame BEFORE the one it copies, so the last one is still in
+    // flight: hand it over now rather than leave the picture a frame behind for
+    // as long as the core dupes.
     if (!data || width == 0 || height == 0)
     {
-        complete_vulkan_frame();
-        // A duplicated frame means "show the last one", and with the async GL
-        // readback the last one is still in flight: hand it over now rather
-        // than leave the picture a frame behind for as long as the core dupes.
-        if (instance->m_video_handler->UsesGlReadback())
-        {
-            PackedByteArray pending;
-            uint32_t pending_w = 0, pending_h = 0;
-            if (instance->m_video_handler->m_gl_readback.TakePending(pending, pending_w, pending_h,
-                    &instance->m_video_handler->m_transfer_stats))
-                instance->m_video_handler->QueueFrame(instance, pending, pending_w, pending_h,
-                    instance->m_video_handler->HwFrameNeedsFlip());
-        }
+        instance->m_video_handler->FinishInFlightFrame(instance, true);
         return;
     }
 
     // Rollback replay: skip texture uploads for intermediate replayed frames
-    // (only the final frame of the replay refreshes the screen).
+    // (only the final frame of the replay refreshes the screen). The frame in
+    // flight is from before the rollback: never show it.
     if (instance->IsNetplayReplayVideoMuted())
     {
-        complete_vulkan_frame();
-        // The frame in flight is from before the rollback: never show it.
-        if (instance->m_video_handler->UsesGlReadback())
-            instance->m_video_handler->m_gl_readback.Discard();
+        instance->m_video_handler->FinishInFlightFrame(instance, false);
         return;
     }
 
@@ -90,24 +76,37 @@ void VideoHandler::RefreshCallback(const void* data, uint32_t width, uint32_t he
     {
         pixel_data.resize((int64_t)width * height * 4);
 
+        // Every hardware path below copies THIS frame and returns the one
+        // before it (ReadbackMode.hpp), so the size to upload is the returned
+        // frame's, not this refresh's. False is "nothing to show": a dropped
+        // frame, or the first refresh. pixel_data is then the zero-filled
+        // buffer resized above, and uploading it would black the screen for a
+        // frame, so keep the last good frame instead.
+        uint32_t shown_w = width, shown_h = height;
         if (instance->m_video_handler->m_vulkan_ctx)
         {
-            // Vulkan path: readback from Vulkan image via staging buffer.
-            // False is a dropped frame, and pixel_data is then still the buffer
-            // resized above, which Godot zero-fills - so uploading it would
-            // black the screen for a frame. Keep the last good frame instead.
             if (!instance->m_video_handler->m_vulkan_ctx->ReadbackToPixels(width, height, pixel_data,
-                    &instance->m_video_handler->m_transfer_stats))
+                    shown_w, shown_h, &instance->m_video_handler->m_transfer_stats))
                 return;
+            width = shown_w;
+            height = shown_h;
         }
 #ifdef _WIN32
         else if (instance->m_video_handler->m_d3d11_ctx)
         {
-            instance->m_video_handler->m_d3d11_ctx->ReadbackToPixels(width, height, pixel_data);
+            if (!instance->m_video_handler->m_d3d11_ctx->ReadbackToPixels(width, height, pixel_data,
+                    shown_w, shown_h, &instance->m_video_handler->m_transfer_stats))
+                return;
+            width = shown_w;
+            height = shown_h;
         }
         else if (instance->m_video_handler->m_d3d12_ctx)
         {
-            instance->m_video_handler->m_d3d12_ctx->ReadbackToPixels(width, height, pixel_data);
+            if (!instance->m_video_handler->m_d3d12_ctx->ReadbackToPixels(width, height, pixel_data,
+                    shown_w, shown_h, &instance->m_video_handler->m_transfer_stats))
+                return;
+            width = shown_w;
+            height = shown_h;
         }
 #endif
         else
@@ -135,7 +134,6 @@ void VideoHandler::RefreshCallback(const void* data, uint32_t width, uint32_t he
             // thread no longer waits for the GPU to finish every frame (on the
             // Quest's tiler that wait was the frame's whole GPU time). False is
             // "nothing to show yet" -- keep the last texture.
-            uint32_t shown_w = width, shown_h = height;
             if (!instance->m_video_handler->m_gl_readback.Read(width, height,
                     instance->m_video_handler->m_hw_context_type == RETRO_HW_CONTEXT_OPENGLES2 ||
                         (instance->m_video_handler->m_hw_context_type == RETRO_HW_CONTEXT_OPENGLES_VERSION &&
@@ -312,6 +310,34 @@ void VideoHandler::DeInit()
         m_image.unref();
 
     DestroyHwRenderContext();
+}
+
+void VideoHandler::FinishInFlightFrame(Wrapper* wrapper, bool deliver)
+{
+    PackedByteArray pending;
+    uint32_t pending_w = 0, pending_h = 0;
+    bool got = false;
+    if (m_vulkan_ctx)
+    {
+        // Always called: it also consumes the core's semaphores and command
+        // buffers for this refresh, which must happen even with no image.
+        got = m_vulkan_ctx->CompleteFrameWithoutReadback(deliver, pending, pending_w, pending_h,
+                                                         &m_transfer_stats);
+    }
+#ifdef _WIN32
+    else if (m_d3d11_ctx)
+        got = deliver ? m_d3d11_ctx->TakePending(pending, pending_w, pending_h, &m_transfer_stats)
+                      : (m_d3d11_ctx->Discard(), false);
+    else if (m_d3d12_ctx)
+        got = deliver ? m_d3d12_ctx->TakePending(pending, pending_w, pending_h, &m_transfer_stats)
+                      : (m_d3d12_ctx->Discard(), false);
+#endif
+    else if (UsesGlReadback())
+        got = deliver ? m_gl_readback.TakePending(pending, pending_w, pending_h, &m_transfer_stats)
+                      : (m_gl_readback.Discard(), false);
+
+    if (got)
+        QueueFrame(wrapper, pending, pending_w, pending_h, HwFrameNeedsFlip());
 }
 
 bool VideoHandler::UsesGlReadback() const

@@ -163,6 +163,10 @@ private:
 
     /// A GL core's frame is read through m_gl_readback (no Vulkan/D3D context).
     bool UsesGlReadback() const;
+    /// A refresh with no new frame (`deliver`: a dupe, show the copy still in
+    /// flight; otherwise a muted rollback replay, drop it). Every hardware
+    /// readback returns the frame before the one it copies, so there may be one.
+    void FinishInFlightFrame(Wrapper* wrapper, bool deliver);
     /// Whether this thread has OUR GL context current, so GL objects may be freed.
     bool GlContextCurrent() const;
     // Size of the frame the emulation thread produced last. Emulation-thread

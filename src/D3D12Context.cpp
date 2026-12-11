@@ -3,6 +3,8 @@
 #ifdef _WIN32
 
 #include "Debug.hpp"
+#include "ReadbackMode.hpp"
+#include "VideoTransferStats.hpp"
 
 #include <windows.h>
 #include <d3dcompiler.h>
@@ -71,10 +73,16 @@ bool D3D12Context::Init()
         return false;
     }
 
-    if (FAILED(m_device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
-                                                __uuidof(ID3D12CommandAllocator),
-                                                reinterpret_cast<void**>(&m_alloc))) ||
-        FAILED(m_device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, m_alloc, nullptr,
+    // One allocator per slot (an allocator may only be reset once the GPU is
+    // done with what was recorded from it) and one list, reset onto whichever
+    // allocator a refresh uses.
+    bool allocated = true;
+    for (Slot& slot : m_slots)
+        allocated = allocated && SUCCEEDED(m_device->CreateCommandAllocator(
+            D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator),
+            reinterpret_cast<void**>(&slot.alloc)));
+    if (!allocated ||
+        FAILED(m_device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, m_slots[0].alloc, nullptr,
                                            __uuidof(ID3D12GraphicsCommandList),
                                            reinterpret_cast<void**>(&m_list))))
     {
@@ -122,6 +130,9 @@ bool D3D12Context::Init()
     m_interface.required_state    = D3D12_RESOURCE_STATE_COPY_SOURCE;
     m_interface.set_texture       = &D3D12Context::s_SetTexture;
 
+    m_sync_readback = SyncReadbackForced();
+    Log(m_sync_readback ? "D3D12 readback synchronous (XENU_SYNC_READBACK is set)"
+                        : "D3D12 readback asynchronous: each frame shown one refresh late");
     m_initialized = true;
     LogOK("D3D12 device created.");
     return true;
@@ -129,11 +140,19 @@ bool D3D12Context::Init()
 
 void D3D12Context::Destroy()
 {
-    SafeRelease(m_readback);
-    m_readback_size = 0;
+    // A copy may still be in flight into a readback buffer (the async path
+    // leaves one every refresh): let it land before releasing what it writes.
+    if (m_fence && m_fence_event && m_fence_value > 0)
+        WaitFence(m_fence_value);
+    for (Slot& slot : m_slots)
+    {
+        SafeRelease(slot.readback);
+        SafeRelease(slot.alloc);
+        slot = Slot{};
+    }
+    m_next = 0;
 
     SafeRelease(m_list);
-    SafeRelease(m_alloc);
     SafeRelease(m_fence);
     if (m_fence_event)
     {
@@ -159,13 +178,13 @@ void D3D12Context::Destroy()
     m_initialized = false;
 }
 
-bool D3D12Context::EnsureReadbackBuffer(uint64_t bytes)
+bool D3D12Context::EnsureReadbackBuffer(Slot& slot, uint64_t bytes)
 {
-    if (m_readback && m_readback_size >= bytes)
+    if (slot.readback && slot.readback_size >= bytes)
         return true;
 
-    SafeRelease(m_readback);
-    m_readback_size = 0;
+    SafeRelease(slot.readback);
+    slot.readback_size = 0;
 
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = D3D12_HEAP_TYPE_READBACK;
@@ -183,21 +202,104 @@ bool D3D12Context::EnsureReadbackBuffer(uint64_t bytes)
     HRESULT hr = m_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
                                                    D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                                                    __uuidof(ID3D12Resource),
-                                                   reinterpret_cast<void**>(&m_readback));
+                                                   reinterpret_cast<void**>(&slot.readback));
     if (FAILED(hr))
     {
         LogError("D3D12 readback buffer creation failed: 0x" + std::to_string(static_cast<unsigned long>(hr)));
         return false;
     }
 
-    m_readback_size = bytes;
+    slot.readback_size = bytes;
     return true;
 }
 
-void D3D12Context::ReadbackToPixels(uint32_t width, uint32_t height, PackedByteArray& out)
+bool D3D12Context::WaitFence(uint64_t value)
 {
+    if (m_fence->GetCompletedValue() >= value)
+        return true;
+    if (FAILED(m_fence->SetEventOnCompletion(value, m_fence_event)))
+    {
+        LogError("D3D12 readback: SetEventOnCompletion failed.");
+        return false;
+    }
+    // Bounded: a copy is microseconds, and an INFINITE wait here froze the
+    // emulation thread for good on a lost device.
+    if (WaitForSingleObject(m_fence_event, 2000) != WAIT_OBJECT_0)
+    {
+        LogWarning("D3D12 readback: copy not finished after 2000 ms (fence "
+                   + std::to_string(m_fence->GetCompletedValue()) + " of "
+                   + std::to_string(value) + "); dropping the frame.");
+        return false;
+    }
+    return true;
+}
+
+bool D3D12Context::CopyOut(Slot& slot, PackedByteArray& out, uint32_t& out_w, uint32_t& out_h,
+                           VideoTransferStats* stats)
+{
+    slot.has_pixels = false;
+    if (!slot.readback || slot.width == 0 || slot.height == 0)
+        return false;
+    {
+        // For the previous refresh's copy, normally already done.
+        VideoTransferTimer wait_timer(stats, VideoTransferStats::READBACK_WAIT);
+        if (!WaitFence(slot.fence_value))
+            return false;
+    }
+
+    VideoTransferTimer copy_timer(stats, VideoTransferStats::READBACK_COPY);
+    void* mapped = nullptr;
+    D3D12_RANGE read_range{ 0, static_cast<SIZE_T>(slot.total_bytes) };
+    if (FAILED(slot.readback->Map(0, &read_range, &mapped)) || !mapped)
+    {
+        LogError("D3D12 readback: Map failed.");
+        return false;
+    }
+
+    const uint32_t width  = slot.width;
+    const uint32_t height = slot.height;
+    out.resize(static_cast<int64_t>(width) * height * 4);
+    const uint32_t copy_w = std::min<uint32_t>(width, slot.tex_width);
+    const uint32_t copy_h = std::min<uint32_t>(height, slot.num_rows);
+    const bool bgra = IsBgraD3DFormat(slot.format);
+
+    uint8_t* dst_base = out.ptrw();
+    if (copy_w < width || copy_h < height)
+        std::memset(dst_base, 0, static_cast<size_t>(width) * height * 4);
+    const uint8_t* src_base = static_cast<const uint8_t*>(mapped) + slot.footprint.Offset;
+    for (uint32_t y = 0; y < copy_h; ++y)
+        ConvertRowToRgba8(dst_base + static_cast<size_t>(y) * width * 4,
+                          src_base + static_cast<size_t>(y) * slot.footprint.Footprint.RowPitch,
+                          copy_w, bgra);
+
+    D3D12_RANGE written{ 0, 0 };
+    slot.readback->Unmap(0, &written);
+    out_w = width;
+    out_h = height;
+    return true;
+}
+
+bool D3D12Context::TakePending(PackedByteArray& out, uint32_t& out_w, uint32_t& out_h,
+                               VideoTransferStats* stats)
+{
+    for (Slot& slot : m_slots)
+        if (slot.has_pixels)
+            return CopyOut(slot, out, out_w, out_h, stats);
+    return false;
+}
+
+void D3D12Context::Discard()
+{
+    for (Slot& slot : m_slots)
+        slot.has_pixels = false;
+}
+
+bool D3D12Context::ReadbackToPixels(uint32_t width, uint32_t height, PackedByteArray& out,
+                                    uint32_t& out_w, uint32_t& out_h, VideoTransferStats* stats)
+{
+    VideoTransferTimer total_timer(stats, VideoTransferStats::READBACK_TOTAL);
     if (!m_initialized || width == 0 || height == 0)
-        return;
+        return false;
 
     ID3D12Resource* texture = nullptr;
     DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
@@ -214,7 +316,7 @@ void D3D12Context::ReadbackToPixels(uint32_t width, uint32_t height, PackedByteA
             m_warned_no_texture = true;
             LogWarning("D3D12 readback: the core has not called set_texture yet.");
         }
-        return;
+        return TakePending(out, out_w, out_h, stats);
     }
 
     const D3D12_RESOURCE_DESC tex_desc = texture->GetDesc();
@@ -228,7 +330,18 @@ void D3D12Context::ReadbackToPixels(uint32_t width, uint32_t height, PackedByteA
             m_warned_format = true;
             LogError("D3D12 readback: unsupported texture format " + std::to_string(format));
         }
-        return;
+        return TakePending(out, out_w, out_h, stats);
+    }
+
+    Slot& current  = m_slots[m_next];
+    Slot& previous = m_slots[m_next ^ 1];
+
+    // This slot's allocator and buffer were last used two refreshes ago, and
+    // that copy was waited for when it was shown: normally free already.
+    {
+        VideoTransferTimer wait_timer(stats, VideoTransferStats::READBACK_WAIT);
+        if (!WaitFence(current.fence_value))
+            return TakePending(out, out_w, out_h, stats);
     }
 
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
@@ -237,19 +350,21 @@ void D3D12Context::ReadbackToPixels(uint32_t width, uint32_t height, PackedByteA
     UINT64   total_bytes   = 0;
     m_device->GetCopyableFootprints(&tex_desc, 0, 1, 0, &footprint, &num_rows, &row_size, &total_bytes);
 
-    if (!EnsureReadbackBuffer(total_bytes))
-        return;
+    if (!EnsureReadbackBuffer(current, total_bytes))
+        return TakePending(out, out_w, out_h, stats);
 
-    if (FAILED(m_alloc->Reset()) || FAILED(m_list->Reset(m_alloc, nullptr)))
+    if (FAILED(current.alloc->Reset()) || FAILED(m_list->Reset(current.alloc, nullptr)))
     {
         LogError("D3D12 readback: command list reset failed.");
-        return;
+        return TakePending(out, out_w, out_h, stats);
     }
 
     // No barrier: required_state is COPY_SOURCE, so the core already left it
-    // in the state this copy needs.
+    // in the state this copy needs. The core's own transition out of it before
+    // it next draws into the texture is what orders that draw after this copy
+    // on the queue, so nothing has to wait for the copy here.
     D3D12_TEXTURE_COPY_LOCATION dst{};
-    dst.pResource       = m_readback;
+    dst.pResource       = current.readback;
     dst.Type            = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
     dst.PlacedFootprint = footprint;
 
@@ -268,35 +383,26 @@ void D3D12Context::ReadbackToPixels(uint32_t width, uint32_t height, PackedByteA
     if (FAILED(m_queue->Signal(m_fence, target)))
     {
         LogError("D3D12 readback: fence signal failed.");
-        return;
+        return TakePending(out, out_w, out_h, stats);
     }
-    if (m_fence->GetCompletedValue() < target)
+
+    current.fence_value = target;
+    current.has_pixels  = true;
+    current.width       = width;
+    current.height      = height;
+    current.tex_width   = static_cast<uint32_t>(tex_desc.Width);
+    current.num_rows    = num_rows;
+    current.format      = format;
+    current.footprint   = footprint;
+    current.total_bytes = total_bytes;
+    m_next ^= 1;
+
+    if (m_sync_readback)
     {
-        m_fence->SetEventOnCompletion(target, m_fence_event);
-        WaitForSingleObject(m_fence_event, INFINITE);
+        previous.has_pixels = false;
+        return CopyOut(current, out, out_w, out_h, stats);
     }
-
-    void* mapped = nullptr;
-    D3D12_RANGE read_range{ 0, static_cast<SIZE_T>(total_bytes) };
-    if (FAILED(m_readback->Map(0, &read_range, &mapped)) || !mapped)
-    {
-        LogError("D3D12 readback: Map failed.");
-        return;
-    }
-
-    const uint32_t copy_w = std::min<uint32_t>(width, static_cast<uint32_t>(tex_desc.Width));
-    const uint32_t copy_h = std::min<uint32_t>(height, num_rows);
-    const bool bgra = IsBgraD3DFormat(format);
-
-    uint8_t* dst_base = out.ptrw();
-    const uint8_t* src_base = static_cast<const uint8_t*>(mapped) + footprint.Offset;
-    for (uint32_t y = 0; y < copy_h; ++y)
-        ConvertRowToRgba8(dst_base + static_cast<size_t>(y) * width * 4,
-                          src_base + static_cast<size_t>(y) * footprint.Footprint.RowPitch,
-                          copy_w, bgra);
-
-    D3D12_RANGE written{ 0, 0 };
-    m_readback->Unmap(0, &written);
+    return previous.has_pixels && CopyOut(previous, out, out_w, out_h, stats);
 }
 
 } // namespace Xenu

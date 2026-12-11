@@ -22,7 +22,7 @@ namespace Xenu
 /// Every call runs on the emulation thread with the core's context current.
 /// Falls back to the synchronous read when the context cannot do it (GLES2, a
 /// desktop GL without buffer mapping or sync objects) or when the process has
-/// XENU_GL_SYNC_READBACK=1 set, which is the control leg of a measurement.
+/// XENU_SYNC_READBACK=1 set (ReadbackMode.hpp), the control leg of a measurement.
 /// GL names are kept as plain integers/pointers so no GL header leaks out.
 class GlReadback
 {

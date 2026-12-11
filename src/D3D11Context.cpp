@@ -4,6 +4,8 @@
 
 #include "Debug.hpp"
 #include "PixelSwizzle.hpp"
+#include "ReadbackMode.hpp"
+#include "VideoTransferStats.hpp"
 
 #include <windows.h>
 
@@ -125,6 +127,9 @@ bool D3D11Context::Init()
     m_interface.featureLevel      = obtained;
     m_interface.D3DCompile        = compile;
 
+    m_sync_readback = SyncReadbackForced();
+    Log(m_sync_readback ? "D3D11 readback synchronous (XENU_SYNC_READBACK is set)"
+                        : "D3D11 readback asynchronous: each frame shown one refresh late");
     m_initialized = true;
     LogOK("D3D11 device created (feature level " +
           std::to_string((obtained >> 12) & 0xF) + "_" + std::to_string((obtained >> 8) & 0xF) + ").");
@@ -145,12 +150,13 @@ void D3D11Context::Destroy()
     m_initialized = false;
 }
 
-bool D3D11Context::EnsureStaging(uint32_t width, uint32_t height, DXGI_FORMAT format)
+bool D3D11Context::EnsureStaging(Slot& slot, uint32_t width, uint32_t height, DXGI_FORMAT format)
 {
-    if (m_staging && width == m_staging_width && height == m_staging_height && format == m_staging_format)
+    if (slot.staging && width == slot.tex_width && height == slot.tex_height && format == slot.format)
         return true;
 
-    DestroyStaging();
+    SafeRelease(slot.staging);
+    slot.tex_width = slot.tex_height = 0;
 
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width          = width;
@@ -162,31 +168,97 @@ bool D3D11Context::EnsureStaging(uint32_t width, uint32_t height, DXGI_FORMAT fo
     desc.Usage          = D3D11_USAGE_STAGING;
     desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
 
-    HRESULT hr = m_device->CreateTexture2D(&desc, nullptr, &m_staging);
+    HRESULT hr = m_device->CreateTexture2D(&desc, nullptr, &slot.staging);
     if (FAILED(hr))
     {
         LogError("Failed to create D3D11 staging texture: 0x" + std::to_string(static_cast<unsigned long>(hr)));
         return false;
     }
 
-    m_staging_width  = width;
-    m_staging_height = height;
-    m_staging_format = format;
+    slot.tex_width  = width;
+    slot.tex_height = height;
+    slot.format     = format;
     return true;
 }
 
 void D3D11Context::DestroyStaging()
 {
-    SafeRelease(m_staging);
-    m_staging_width  = 0;
-    m_staging_height = 0;
-    m_staging_format = DXGI_FORMAT_UNKNOWN;
+    for (Slot& slot : m_slots)
+    {
+        SafeRelease(slot.staging);
+        slot = Slot{};
+    }
+    m_next = 0;
 }
 
-void D3D11Context::ReadbackToPixels(uint32_t width, uint32_t height, PackedByteArray& out)
+bool D3D11Context::CopyOut(Slot& slot, PackedByteArray& out, uint32_t& out_w, uint32_t& out_h,
+                           VideoTransferStats* stats)
 {
+    slot.has_pixels = false;
+    if (!slot.staging || slot.width == 0 || slot.height == 0)
+        return false;
+
+    // Blocks until the copy into this texture has finished: for the previous
+    // refresh's copy, normally already done.
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    HRESULT hr;
+    {
+        VideoTransferTimer wait_timer(stats, VideoTransferStats::READBACK_WAIT);
+        hr = m_context->Map(slot.staging, 0, D3D11_MAP_READ, 0, &mapped);
+    }
+    if (FAILED(hr))
+    {
+        LogError("D3D11 readback: Map failed.");
+        return false;
+    }
+
+    VideoTransferTimer copy_timer(stats, VideoTransferStats::READBACK_COPY);
+    const uint32_t width  = slot.width;
+    const uint32_t height = slot.height;
+    out.resize(static_cast<int64_t>(width) * height * 4);
+
+    // The core's texture can be larger than the frame it reported; copy the
+    // overlap. Anything beyond it is cleared, not left as whatever was there.
+    const uint32_t copy_w = std::min(width, slot.tex_width);
+    const uint32_t copy_h = std::min(height, slot.tex_height);
+    const bool bgra = IsBgraD3DFormat(slot.format);
+
+    uint8_t* dst_base = out.ptrw();
+    if (copy_w < width || copy_h < height)
+        std::memset(dst_base, 0, static_cast<size_t>(width) * height * 4);
+    const uint8_t* src_base = static_cast<const uint8_t*>(mapped.pData);
+    for (uint32_t y = 0; y < copy_h; ++y)
+        ConvertRowToRgba8(dst_base + static_cast<size_t>(y) * width * 4,
+                          src_base + static_cast<size_t>(y) * mapped.RowPitch,
+                          copy_w, bgra);
+
+    m_context->Unmap(slot.staging, 0);
+    out_w = width;
+    out_h = height;
+    return true;
+}
+
+bool D3D11Context::TakePending(PackedByteArray& out, uint32_t& out_w, uint32_t& out_h,
+                               VideoTransferStats* stats)
+{
+    for (Slot& slot : m_slots)
+        if (slot.has_pixels)
+            return CopyOut(slot, out, out_w, out_h, stats);
+    return false;
+}
+
+void D3D11Context::Discard()
+{
+    for (Slot& slot : m_slots)
+        slot.has_pixels = false;
+}
+
+bool D3D11Context::ReadbackToPixels(uint32_t width, uint32_t height, PackedByteArray& out,
+                                    uint32_t& out_w, uint32_t& out_h, VideoTransferStats* stats)
+{
+    VideoTransferTimer total_timer(stats, VideoTransferStats::READBACK_TOTAL);
     if (!m_initialized || width == 0 || height == 0)
-        return;
+        return false;
 
     // The core presents by leaving its frame bound as PS resource 0.
     ID3D11ShaderResourceView* srv = nullptr;
@@ -198,20 +270,20 @@ void D3D11Context::ReadbackToPixels(uint32_t width, uint32_t height, PackedByteA
             m_warned_no_texture = true;
             LogWarning("D3D11 readback: no shader resource bound at slot 0.");
         }
-        return;
+        return TakePending(out, out_w, out_h, stats);
     }
 
     ID3D11Resource* resource = nullptr;
     srv->GetResource(&resource);
     srv->Release();
     if (!resource)
-        return;
+        return TakePending(out, out_w, out_h, stats);
 
     ID3D11Texture2D* texture = nullptr;
     if (FAILED(resource->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&texture))))
     {
         resource->Release();
-        return;
+        return TakePending(out, out_w, out_h, stats);
     }
     resource->Release();
 
@@ -226,39 +298,37 @@ void D3D11Context::ReadbackToPixels(uint32_t width, uint32_t height, PackedByteA
             LogError("D3D11 readback: unsupported texture format " + std::to_string(desc.Format));
         }
         texture->Release();
-        return;
+        return TakePending(out, out_w, out_h, stats);
     }
 
-    if (!EnsureStaging(desc.Width, desc.Height, desc.Format))
+    Slot& current  = m_slots[m_next];
+    Slot& previous = m_slots[m_next ^ 1];
+    if (!EnsureStaging(current, desc.Width, desc.Height, desc.Format))
     {
         texture->Release();
-        return;
+        return TakePending(out, out_w, out_h, stats);
     }
 
-    m_context->CopyResource(m_staging, texture);
+    // The runtime orders this copy after the core's draws into `texture` and
+    // the core's next draws into it after this copy: the immediate context
+    // tracks the hazard, so nothing has to wait here.
+    m_context->CopyResource(current.staging, texture);
     texture->Release();
+    current.has_pixels = true;
+    current.width      = width;
+    current.height     = height;
+    m_next ^= 1;
 
-    D3D11_MAPPED_SUBRESOURCE mapped{};
-    if (FAILED(m_context->Map(m_staging, 0, D3D11_MAP_READ, 0, &mapped)))
+    if (m_sync_readback)
     {
-        LogError("D3D11 readback: Map failed.");
-        return;
+        previous.has_pixels = false;
+        return CopyOut(current, out, out_w, out_h, stats);
     }
 
-    // The core's texture can be larger than the frame it reported; copy the
-    // overlap and leave anything beyond it as the caller left it (zeroed).
-    const uint32_t copy_w = std::min(width, desc.Width);
-    const uint32_t copy_h = std::min(height, desc.Height);
-    const bool bgra = IsBgraD3DFormat(desc.Format);
-
-    uint8_t* dst_base = out.ptrw();
-    const uint8_t* src_base = static_cast<const uint8_t*>(mapped.pData);
-    for (uint32_t y = 0; y < copy_h; ++y)
-        ConvertRowToRgba8(dst_base + static_cast<size_t>(y) * width * 4,
-                          src_base + static_cast<size_t>(y) * mapped.RowPitch,
-                          copy_w, bgra);
-
-    m_context->Unmap(m_staging, 0);
+    // Submit now, so the copy runs while the core emulates the next frame and
+    // not when the Map a refresh from now forces it out.
+    m_context->Flush();
+    return previous.has_pixels && CopyOut(previous, out, out_w, out_h, stats);
 }
 
 } // namespace Xenu
