@@ -112,19 +112,25 @@ void VideoHandler::RefreshCallback(const void* data, uint32_t width, uint32_t he
             height = shown_h;
         }
 #ifdef _WIN32
-        else if (instance->m_video_handler->m_d3d11_ctx)
+        else if (instance->m_video_handler->m_d3d11_ctx || instance->m_video_handler->m_d3d12_ctx)
         {
-            if (!instance->m_video_handler->m_d3d11_ctx->ReadbackToPixels(width, height, pixel_data,
-                    shown_w, shown_h, &instance->m_video_handler->m_transfer_stats))
+            // D3D owns the shared memory here (SharedRingForD3D); the frame is
+            // copied on the GPU into one of its slots, which Godot imported.
+            VideoHandler* vh = instance->m_video_handler.get();
+            vh->SharedRingForD3D(instance, width, height);
+            int ring_slot = -1;
+            const bool got = vh->m_d3d11_ctx
+                ? vh->m_d3d11_ctx->ReadbackToPixels(width, height, pixel_data, shown_w, shown_h,
+                                                    &vh->m_transfer_stats, ring_slot)
+                : vh->m_d3d12_ctx->ReadbackToPixels(width, height, pixel_data, shown_w, shown_h,
+                                                    &vh->m_transfer_stats, ring_slot);
+            if (!got)
                 return;
-            width = shown_w;
-            height = shown_h;
-        }
-        else if (instance->m_video_handler->m_d3d12_ctx)
-        {
-            if (!instance->m_video_handler->m_d3d12_ctx->ReadbackToPixels(width, height, pixel_data,
-                    shown_w, shown_h, &instance->m_video_handler->m_transfer_stats))
+            if (ring_slot >= 0)
+            {
+                vh->ShowShared(instance, vh->CurrentSharedRing(), ring_slot, shown_w, shown_h);
                 return;
+            }
             width = shown_w;
             height = shown_h;
         }
@@ -378,12 +384,20 @@ void VideoHandler::FinishInFlightFrame(Wrapper* wrapper, bool deliver)
         }
     }
 #ifdef _WIN32
-    else if (m_d3d11_ctx)
-        got = deliver ? m_d3d11_ctx->TakePending(pending, pending_w, pending_h, &m_transfer_stats)
-                      : (m_d3d11_ctx->Discard(), false);
-    else if (m_d3d12_ctx)
-        got = deliver ? m_d3d12_ctx->TakePending(pending, pending_w, pending_h, &m_transfer_stats)
-                      : (m_d3d12_ctx->Discard(), false);
+    else if (m_d3d11_ctx || m_d3d12_ctx)
+    {
+        int ring_slot = -1;
+        if (!deliver)
+            m_d3d11_ctx ? m_d3d11_ctx->Discard() : m_d3d12_ctx->Discard();
+        else
+            got = m_d3d11_ctx ? m_d3d11_ctx->TakePending(pending, pending_w, pending_h, &m_transfer_stats, ring_slot)
+                              : m_d3d12_ctx->TakePending(pending, pending_w, pending_h, &m_transfer_stats, ring_slot);
+        if (got && ring_slot >= 0)
+        {
+            ShowShared(wrapper, CurrentSharedRing(), ring_slot, pending_w, pending_h);
+            return;
+        }
+    }
 #endif
     else if (UsesGlReadback())
     {
@@ -532,6 +546,118 @@ std::shared_ptr<SharedFrameRing> VideoHandler::SharedRingForFrame(Wrapper* wrapp
     if (ring_gen() == 0 || !ring || ring->Generation() != ring_gen())
         return nullptr;
     return ring;
+}
+
+bool VideoHandler::SharedFramesWanted() const
+{
+    const char* off = std::getenv("XENU_NO_SHARED_FRAMES");
+    if (off && off[0] != '\0' && std::strcmp(off, "0") != 0)
+        return false;
+    return !SyncReadbackForced();
+}
+
+void VideoHandler::SharedRingForD3D(Wrapper* wrapper, uint32_t width, uint32_t height)
+{
+#ifdef _WIN32
+    if (!m_shared_checked)
+    {
+        m_shared_checked = true;
+        if (!SharedFramesWanted())
+        {
+            m_shared_disabled = true;
+            Log("[SharedFrames] off: XENU_NO_SHARED_FRAMES or XENU_SYNC_READBACK is set");
+        }
+    }
+    if (m_shared_disabled || (m_rotation & 3u) != 0)
+        return;
+    D3D11Context* d11 = m_d3d11_ctx.get();
+    D3D12Context* d12 = m_d3d12_ctx.get();
+    auto gen = [&]() { return d11 ? d11->RingGeneration() : d12->RingGeneration(); };
+    auto w   = [&]() { return d11 ? d11->RingWidth() : d12->RingWidth(); };
+    auto h   = [&]() { return d11 ? d11->RingHeight() : d12->RingHeight(); };
+    auto ring_bgra = [&]() { return d11 ? d11->RingBgra() : d12->RingBgra(); };
+    // The ring is made for the format the core draws in, so wait for a frame.
+    const int family = d11 ? d11->FrameFamily() : d12->FrameFamily();
+    if (family < 0 || family > 1)
+        return;
+    const bool bgra = family == 1;
+
+    // Godot's answer: it imported the slots (ring) or could not.
+    std::optional<SharedFrameRing::Offer> answer;
+    bool failed = false;
+    std::shared_ptr<SharedFrameRing> ring;
+    {
+        std::lock_guard<std::mutex> lock(m_mailbox->mutex);
+        if (m_mailbox->offer)
+        {
+            answer = m_mailbox->offer;
+            m_mailbox->offer.reset();
+            failed = m_mailbox->offer_failed;
+        }
+        ring = m_mailbox->ring;
+    }
+    if (answer && answer->generation == m_ring_requested)
+    {
+        if (failed || !ring || ring->Generation() != answer->generation)
+        {
+            m_shared_disabled = true;
+            d11 ? d11->ReleaseRing() : d12->ReleaseRing();
+            Log("[SharedFrames] off for this machine: Godot could not import the D3D textures");
+            return;
+        }
+        d11 ? d11->ActivateRing(ring, answer->generation) : d12->ActivateRing(ring, answer->generation);
+    }
+
+    // A ring of another size or format: release it, and make one that fits.
+    if (gen() != 0 && (w() != width || h() != height || ring_bgra() != bgra))
+    {
+        const uint32_t old = gen();
+        d11 ? d11->ReleaseRing() : d12->ReleaseRing();
+        wrapper->RunOnMainThread([this, old]() { RetireSharedRingOnMain(old); });
+    }
+    if (gen() == 0 && !(m_ring_requested != 0 && m_ring_req_w == width && m_ring_req_h == height &&
+                        m_ring_req_bgra == bgra))
+    {
+        std::array<void*, SharedFrameRing::kSlots> handles{};
+        const bool made = d11 ? d11->CreateSharedSlots(width, height, bgra, handles)
+                              : d12->CreateSharedSlots(width, height, bgra, handles);
+        if (!made)
+        {
+            m_shared_disabled = true;
+            Log("[SharedFrames] off for this machine: the D3D device would not share its textures");
+            return;
+        }
+        const uint32_t generation = ++m_ring_counter;
+        m_ring_requested = generation;
+        m_ring_req_w = width;
+        m_ring_req_h = height;
+        m_ring_req_bgra = bgra;
+        const SharedFrameRing::HandleKind kind = d11 ? SharedFrameRing::HandleKind::D3D11Texture
+                                                     : SharedFrameRing::HandleKind::D3D12Resource;
+        std::shared_ptr<SharedRingMailbox> mailbox = m_mailbox;
+        SharedFrameRing::OnRenderThread([mailbox, generation, width, height, kind, handles, bgra]() {
+            auto built = std::make_shared<SharedFrameRing>();
+            const bool ok = built->BuildFromHandles(width, height, generation, kind, handles, bgra);
+            // Importing an NT handle does not take it: close every one here.
+            for (void* handle : handles)
+                if (handle)
+                    CloseHandle(static_cast<HANDLE>(handle));
+            if (Engine* engine = Engine::get_singleton())
+                built->Tick(engine->get_frames_drawn());
+            SharedFrameRing::Offer answer;
+            answer.generation = generation;
+            answer.width = width;
+            answer.height = height;
+            std::lock_guard<std::mutex> lock(mailbox->mutex);
+            if (ok)
+                mailbox->ring = built;
+            mailbox->offer = answer;
+            mailbox->offer_failed = !ok;
+        });
+    }
+#else
+    (void)wrapper; (void)width; (void)height;
+#endif
 }
 
 void VideoHandler::ShowShared(Wrapper* wrapper, const std::shared_ptr<SharedFrameRing>& ring, int slot,
@@ -751,7 +877,9 @@ bool VideoHandler::InitHwRenderContext(int32_t width, int32_t height)
             return true;
         Log("Creating D3D11 context...");
         m_d3d11_ctx = std::make_unique<D3D11Context>();
-        if (!m_d3d11_ctx->Init())
+        uint8_t luid[8] = {};
+        const bool share = SharedFramesWanted() && SharedFrameRing::GodotLuid(luid);
+        if (!m_d3d11_ctx->Init(share ? luid : nullptr))
         {
             LogError("D3D11Context::Init failed.");
             m_d3d11_ctx.reset();
@@ -768,7 +896,9 @@ bool VideoHandler::InitHwRenderContext(int32_t width, int32_t height)
             return true;
         Log("Creating D3D12 context...");
         m_d3d12_ctx = std::make_unique<D3D12Context>();
-        if (!m_d3d12_ctx->Init())
+        uint8_t luid[8] = {};
+        const bool share = SharedFramesWanted() && SharedFrameRing::GodotLuid(luid);
+        if (!m_d3d12_ctx->Init(share ? luid : nullptr))
         {
             LogError("D3D12Context::Init failed.");
             m_d3d12_ctx.reset();

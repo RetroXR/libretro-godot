@@ -189,6 +189,12 @@ private:
     void ShowShared(Wrapper* wrapper, const std::shared_ptr<SharedFrameRing>& ring, int slot,
                     uint32_t width, uint32_t height);
     std::shared_ptr<SharedFrameRing> CurrentSharedRing();
+    /// Emulation thread, D3D11/D3D12 (Windows): the producer owns the shared
+    /// memory, so it makes the slots and Godot imports their NT handles. Makes,
+    /// activates and retires the ring as SharedRingForFrame does for Vulkan/GL.
+    void SharedRingForD3D(Wrapper* wrapper, uint32_t width, uint32_t height);
+    /// Not switched off by XENU_NO_SHARED_FRAMES or XENU_SYNC_READBACK.
+    bool SharedFramesWanted() const;
     /// Main thread: retire the ring of `generation` if it is still the current one.
     void RetireSharedRingOnMain(uint32_t generation);
 
@@ -197,6 +203,7 @@ private:
     uint32_t m_ring_requested = 0;
     uint32_t m_ring_req_w = 0;
     uint32_t m_ring_req_h = 0;
+    bool m_ring_req_bgra = false;
     uint32_t m_ring_counter = 0;
     bool m_shared_disabled = false;
     bool m_shared_checked = false;

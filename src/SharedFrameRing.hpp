@@ -60,6 +60,23 @@ public:
     /// and export one descriptor per slot into `offer`.
     bool Build(uint32_t width, uint32_t height, uint32_t generation, Offer& offer);
 
+    /// The other direction, for producers that must own the memory (Windows:
+    /// D3D11/D3D12 share a texture only as an NT handle THEY create, which
+    /// Vulkan can import but not make). Render thread. Imports one handle per
+    /// slot into Godot's device (VK_KHR_external_memory_win32, RetroXR's
+    /// engine requests it) and wraps each as before. The handles stay the
+    /// caller's to close.
+    enum class HandleKind { D3D11Texture, D3D12Resource };
+    /// `bgra`: the producer's textures are B8G8R8A8 (a core that draws in BGRA,
+    /// flycast's D3D11 for one), which Godot samples natively.
+    bool BuildFromHandles(uint32_t width, uint32_t height, uint32_t generation, HandleKind kind,
+                          const std::array<void*, kSlots>& handles, bool bgra = false);
+
+    /// Godot's GPU, as a Windows adapter LUID, for a D3D producer to create its
+    /// device on the same GPU (sharing works only there). Asks the render
+    /// thread and waits for it (at most `timeout_ms`); false when unknown.
+    static bool GodotLuid(uint8_t out[8], uint32_t timeout_ms = 2000);
+
     /// Main thread. `slot` holds a finished frame: it becomes what GetTexture()
     /// shows, and the slot it replaces starts its countdown to being free.
     void Show(int slot);
@@ -111,6 +128,7 @@ private:
     uint32_t m_generation = 0;
     uint32_t m_width      = 0;
     uint32_t m_height     = 0;
+    bool     m_bgra       = false;
     std::array<GodotSlot, kSlots> m_slots{};
     int m_shown = -1;
     bool m_built = false;

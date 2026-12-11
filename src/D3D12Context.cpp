@@ -7,6 +7,7 @@
 #include "VideoTransferStats.hpp"
 
 #include <windows.h>
+#include <dxgi1_4.h>
 #include <d3dcompiler.h>
 
 #include <algorithm>
@@ -49,13 +50,42 @@ void D3D12Context::SetTexture(ID3D12Resource* texture, DXGI_FORMAT format)
     m_current_format  = format;
 }
 
-bool D3D12Context::Init()
+bool D3D12Context::Init(const uint8_t* adapter_luid)
 {
     if (m_initialized)
         return true;
 
-    HRESULT hr = D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0,
+    // The GPU Godot draws on, so a frame can be shared with it.
+    IDXGIAdapter1* adapter = nullptr;
+    if (adapter_luid)
+    {
+        IDXGIFactory1* factory = nullptr;
+        if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory))))
+        {
+            for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i)
+            {
+                DXGI_ADAPTER_DESC1 desc{};
+                adapter->GetDesc1(&desc);
+                if (std::memcmp(&desc.AdapterLuid, adapter_luid, sizeof(LUID)) == 0)
+                {
+                    char name[128] = {};
+                    WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, name, sizeof(name) - 1, nullptr, nullptr);
+                    Log(std::string("D3D12 device on Godot's GPU: ") + name);
+                    break;
+                }
+                adapter->Release();
+                adapter = nullptr;
+            }
+            factory->Release();
+        }
+        if (!adapter)
+            Log("D3D12: Godot's GPU is not a DXGI adapter here; using the default one (frames are not shared)");
+    }
+
+    HRESULT hr = D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0,
                                    __uuidof(ID3D12Device), reinterpret_cast<void**>(&m_device));
+    if (adapter)
+        adapter->Release();
     if (FAILED(hr))
     {
         LogError("D3D12CreateDevice failed: 0x" + std::to_string(static_cast<unsigned long>(hr)));
@@ -140,6 +170,7 @@ bool D3D12Context::Init()
 
 void D3D12Context::Destroy()
 {
+    ReleaseRing();
     // A copy may still be in flight into a readback buffer (the async path
     // leaves one every refresh): let it land before releasing what it writes.
     if (m_fence && m_fence_event && m_fence_value > 0)
@@ -234,10 +265,37 @@ bool D3D12Context::WaitFence(uint64_t value)
     return true;
 }
 
-bool D3D12Context::CopyOut(Slot& slot, PackedByteArray& out, uint32_t& out_w, uint32_t& out_h,
-                           VideoTransferStats* stats)
+void D3D12Context::DropSlot(Slot& slot)
 {
     slot.has_pixels = false;
+    if (slot.ring_slot >= 0)
+    {
+        if (m_ring_ref && WaitFence(slot.fence_value))
+            m_ring_ref->Abandon(slot.ring_slot);
+        slot.ring_slot = -1;
+    }
+}
+
+bool D3D12Context::CopyOut(Slot& slot, PackedByteArray& out, uint32_t& out_w, uint32_t& out_h,
+                           VideoTransferStats* stats, int& out_slot)
+{
+    slot.has_pixels = false;
+    if (slot.ring_slot >= 0)
+    {
+        const int ring_slot = slot.ring_slot;
+        slot.ring_slot = -1;
+        bool done;
+        {
+            VideoTransferTimer wait_timer(stats, VideoTransferStats::READBACK_WAIT);
+            done = WaitFence(slot.fence_value);
+        }
+        if (!done)
+            return false;  // the slot stays busy: the copy may still be writing it
+        out_slot = ring_slot;
+        out_w = slot.width;
+        out_h = slot.height;
+        return true;
+    }
     if (!slot.readback || slot.width == 0 || slot.height == 0)
         return false;
     {
@@ -280,23 +338,95 @@ bool D3D12Context::CopyOut(Slot& slot, PackedByteArray& out, uint32_t& out_w, ui
 }
 
 bool D3D12Context::TakePending(PackedByteArray& out, uint32_t& out_w, uint32_t& out_h,
-                               VideoTransferStats* stats)
+                               VideoTransferStats* stats, int& out_slot)
 {
+    out_slot = -1;
     for (Slot& slot : m_slots)
         if (slot.has_pixels)
-            return CopyOut(slot, out, out_w, out_h, stats);
+            return CopyOut(slot, out, out_w, out_h, stats, out_slot);
     return false;
 }
 
 void D3D12Context::Discard()
 {
     for (Slot& slot : m_slots)
-        slot.has_pixels = false;
+        DropSlot(slot);
+}
+
+bool D3D12Context::CreateSharedSlots(uint32_t width, uint32_t height, bool bgra,
+                                     std::array<void*, SharedFrameRing::kSlots>& handles)
+{
+    ReleaseRing();
+    handles.fill(nullptr);
+    for (int i = 0; i < SharedFrameRing::kSlots; ++i)
+    {
+        // TYPELESS so Godot can view it as UNORM and sRGB; a shared committed
+        // resource, which VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_RESOURCE_BIT imports.
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_RESOURCE_DESC desc{};
+        desc.Dimension        = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        desc.Width            = width;
+        desc.Height           = height;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels        = 1;
+        desc.Format           = bgra ? DXGI_FORMAT_B8G8R8A8_TYPELESS : DXGI_FORMAT_R8G8B8A8_TYPELESS;
+        desc.SampleDesc.Count = 1;
+        desc.Layout           = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+        desc.Flags            = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        HRESULT hr = m_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_SHARED, &desc,
+                                                       D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                                       __uuidof(ID3D12Resource),
+                                                       reinterpret_cast<void**>(&m_shared[i]));
+        HANDLE handle = nullptr;
+        if (SUCCEEDED(hr))
+            hr = m_device->CreateSharedHandle(m_shared[i], nullptr, GENERIC_ALL, nullptr, &handle);
+        if (FAILED(hr) || !handle)
+        {
+            LogWarning("D3D12: could not make shared slot " + std::to_string(i) + " (0x"
+                       + std::to_string(static_cast<unsigned long>(hr)) + ")");
+            for (void*& h : handles)
+                if (h)
+                    CloseHandle(h), h = nullptr;
+            ReleaseRing();
+            return false;
+        }
+        handles[i] = handle;
+    }
+    m_shared_width = width;
+    m_shared_height = height;
+    m_shared_bgra = bgra;
+    return true;
+}
+
+void D3D12Context::ActivateRing(const std::shared_ptr<SharedFrameRing>& ring, uint32_t generation)
+{
+    m_ring_ref = ring;
+    m_ring_generation = generation;
+    Log("D3D12: shared ring " + std::to_string(generation) + " (" + std::to_string(m_shared_width) + "x"
+        + std::to_string(m_shared_height) + "): frames are copied on the GPU into Godot's textures, no host copy");
+}
+
+void D3D12Context::ReleaseRing()
+{
+    for (Slot& slot : m_slots)
+        DropSlot(slot);
+    if (m_fence && m_fence_event && m_fence_value > 0)
+        WaitFence(m_fence_value);  // nothing still copies into a shared slot
+    for (ID3D12Resource*& r : m_shared)
+        SafeRelease(r);
+    if (m_ring_generation)
+        Log("D3D12: shared ring " + std::to_string(m_ring_generation) + " released");
+    m_ring_ref.reset();
+    m_ring_generation = 0;
+    m_shared_width = m_shared_height = 0;
+    m_shared_bgra = false;
 }
 
 bool D3D12Context::ReadbackToPixels(uint32_t width, uint32_t height, PackedByteArray& out,
-                                    uint32_t& out_w, uint32_t& out_h, VideoTransferStats* stats)
+                                    uint32_t& out_w, uint32_t& out_h, VideoTransferStats* stats, int& out_slot)
 {
+    out_slot = -1;
     VideoTransferTimer total_timer(stats, VideoTransferStats::READBACK_TOTAL);
     if (!m_initialized || width == 0 || height == 0)
         return false;
@@ -316,7 +446,7 @@ bool D3D12Context::ReadbackToPixels(uint32_t width, uint32_t height, PackedByteA
             m_warned_no_texture = true;
             LogWarning("D3D12 readback: the core has not called set_texture yet.");
         }
-        return TakePending(out, out_w, out_h, stats);
+        return TakePending(out, out_w, out_h, stats, out_slot);
     }
 
     const D3D12_RESOURCE_DESC tex_desc = texture->GetDesc();
@@ -330,7 +460,7 @@ bool D3D12Context::ReadbackToPixels(uint32_t width, uint32_t height, PackedByteA
             m_warned_format = true;
             LogError("D3D12 readback: unsupported texture format " + std::to_string(format));
         }
-        return TakePending(out, out_w, out_h, stats);
+        return TakePending(out, out_w, out_h, stats, out_slot);
     }
 
     Slot& current  = m_slots[m_next];
@@ -341,7 +471,41 @@ bool D3D12Context::ReadbackToPixels(uint32_t width, uint32_t height, PackedByteA
     {
         VideoTransferTimer wait_timer(stats, VideoTransferStats::READBACK_WAIT);
         if (!WaitFence(current.fence_value))
-            return TakePending(out, out_w, out_h, stats);
+            return TakePending(out, out_w, out_h, stats, out_slot);
+    }
+
+    DropSlot(current);  // collected or dropped a refresh ago; never pending here
+
+    // Into the shared ring when it fits: the R8G8B8A8 family copies into its
+    // TYPELESS slots unchanged; anything else keeps the host path.
+    int ring_target = -1;
+    const bool is_rgba = format == DXGI_FORMAT_R8G8B8A8_UNORM || format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
+                         format == DXGI_FORMAT_R8G8B8A8_TYPELESS;
+    const bool is_bgra = format == DXGI_FORMAT_B8G8R8A8_UNORM || format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ||
+                         format == DXGI_FORMAT_B8G8R8A8_TYPELESS;
+    m_frame_family = is_rgba ? 0 : is_bgra ? 1 : 2;
+    // Copied unchanged only into slots of its own family (the ring is made to
+    // match: VideoHandler::SharedRingForD3D reads FrameFamily()).
+    const bool rgba = m_shared_bgra ? is_bgra : is_rgba;
+    if (m_ring_ref && m_ring_generation != 0 && width == m_shared_width && height == m_shared_height &&
+        width <= tex_desc.Width && height <= tex_desc.Height)
+    {
+        if (!rgba && !m_warned_ring_format)
+        {
+            m_warned_ring_format = true;
+            Log("D3D12: DXGI format " + std::to_string(format)
+                + " is read back through host memory: it cannot be copied into the shared ring unchanged");
+        }
+        if (rgba)
+        {
+            ring_target = m_ring_ref->AcquireFree();
+            if (ring_target < 0)
+            {
+                // Every slot still in use: not published; the previous one still is.
+                m_next ^= 1;
+                return previous.has_pixels && CopyOut(previous, out, out_w, out_h, stats, out_slot);
+            }
+        }
     }
 
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
@@ -350,30 +514,58 @@ bool D3D12Context::ReadbackToPixels(uint32_t width, uint32_t height, PackedByteA
     UINT64   total_bytes   = 0;
     m_device->GetCopyableFootprints(&tex_desc, 0, 1, 0, &footprint, &num_rows, &row_size, &total_bytes);
 
-    if (!EnsureReadbackBuffer(current, total_bytes))
-        return TakePending(out, out_w, out_h, stats);
+    if (ring_target < 0 && !EnsureReadbackBuffer(current, total_bytes))
+        return TakePending(out, out_w, out_h, stats, out_slot);
 
     if (FAILED(current.alloc->Reset()) || FAILED(m_list->Reset(current.alloc, nullptr)))
     {
         LogError("D3D12 readback: command list reset failed.");
-        return TakePending(out, out_w, out_h, stats);
+        if (ring_target >= 0)
+            m_ring_ref->Abandon(ring_target);
+        return TakePending(out, out_w, out_h, stats, out_slot);
     }
 
     // No barrier: required_state is COPY_SOURCE, so the core already left it
     // in the state this copy needs. The core's own transition out of it before
     // it next draws into the texture is what orders that draw after this copy
     // on the queue, so nothing has to wait for the copy here.
-    D3D12_TEXTURE_COPY_LOCATION dst{};
-    dst.pResource       = current.readback;
-    dst.Type            = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-    dst.PlacedFootprint = footprint;
-
     D3D12_TEXTURE_COPY_LOCATION src{};
     src.pResource        = texture;
     src.Type             = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     src.SubresourceIndex = 0;
 
-    m_list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    if (ring_target >= 0)
+    {
+        ID3D12Resource* shared = m_shared[ring_target];
+        D3D12_RESOURCE_BARRIER to_dst{};
+        to_dst.Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        to_dst.Transition.pResource   = shared;
+        to_dst.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        to_dst.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
+        to_dst.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
+        m_list->ResourceBarrier(1, &to_dst);
+
+        D3D12_TEXTURE_COPY_LOCATION dst{};
+        dst.pResource        = shared;
+        dst.Type             = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        dst.SubresourceIndex = 0;
+        D3D12_BOX box{ 0, 0, 0, width, height, 1 };
+        m_list->CopyTextureRegion(&dst, 0, 0, 0, &src, &box);
+
+        // Back to COMMON, the state another API (Godot's Vulkan) may read in.
+        D3D12_RESOURCE_BARRIER to_common = to_dst;
+        to_common.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+        to_common.Transition.StateAfter  = D3D12_RESOURCE_STATE_COMMON;
+        m_list->ResourceBarrier(1, &to_common);
+    }
+    else
+    {
+        D3D12_TEXTURE_COPY_LOCATION dst{};
+        dst.pResource       = current.readback;
+        dst.Type            = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        dst.PlacedFootprint = footprint;
+        m_list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    }
     m_list->Close();
 
     ID3D12CommandList* lists[] = { m_list };
@@ -383,9 +575,12 @@ bool D3D12Context::ReadbackToPixels(uint32_t width, uint32_t height, PackedByteA
     if (FAILED(m_queue->Signal(m_fence, target)))
     {
         LogError("D3D12 readback: fence signal failed.");
-        return TakePending(out, out_w, out_h, stats);
+        if (ring_target >= 0)
+            m_ring_ref->Abandon(ring_target);
+        return TakePending(out, out_w, out_h, stats, out_slot);
     }
 
+    current.ring_slot   = ring_target;
     current.fence_value = target;
     current.has_pixels  = true;
     current.width       = width;
@@ -399,10 +594,10 @@ bool D3D12Context::ReadbackToPixels(uint32_t width, uint32_t height, PackedByteA
 
     if (m_sync_readback)
     {
-        previous.has_pixels = false;
-        return CopyOut(current, out, out_w, out_h, stats);
+        DropSlot(previous);
+        return CopyOut(current, out, out_w, out_h, stats, out_slot);
     }
-    return previous.has_pixels && CopyOut(previous, out, out_w, out_h, stats);
+    return previous.has_pixels && CopyOut(previous, out, out_w, out_h, stats, out_slot);
 }
 
 } // namespace Xenu
