@@ -609,6 +609,10 @@ public:
     godot::Dictionary GetPacingStats();
     void SetVideoTransferProfiling(bool enabled);
     godot::Dictionary GetVideoTransferStats() const;
+    /// R.O.B.: queue each emulated frame's mean brightness (0..1, -1 unread)
+    /// while on; TakeFrameLuma drains the queue, oldest first.
+    void SetFrameLumaWatch(bool enabled);
+    godot::PackedFloat32Array TakeFrameLuma();
 
     void ConnectOptionsReady(const godot::Callable& callable, uint32_t flags = 0u);
 

@@ -60,6 +60,8 @@ TESTS = {
     "save_regions_test.cpp": [],
     # Header-only: every string a path is made from, or made into, is UTF-8.
     "utf8_path_test.cpp": [],
+    # Header-only: R.O.B.'s per-frame brightness, read on the emulation thread.
+    "frame_luma_test.cpp": [],
 }
 
 INCLUDES = [

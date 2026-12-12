@@ -19,6 +19,7 @@
 #include "VideoViews.hpp"
 #include "VulkanContext.hpp"
 #include "VideoTransferStats.hpp"
+#include "FrameLuma.hpp"
 #include "GlReadback.hpp"
 #include "SharedFrameRing.hpp"
 
@@ -92,6 +93,10 @@ public:
     // GPU upload completion. Snapshot fields may straddle an in-flight sample.
     void SetTransferProfiling(bool enabled) { m_transfer_stats.enabled.store(enabled, std::memory_order_relaxed); }
     godot::Dictionary GetTransferStats() const;
+
+    /// Each emulated frame's mean brightness while armed (FrameLuma.hpp):
+    /// R.O.B. reads the game's flashes from it. Software frames only.
+    Xenu::FrameLumaRing& FrameLuma() { return m_frame_luma; }
 
     /// The picture's current shape, safe to read from any thread. The emulation
     /// thread writes it (SetGeometry, SetRotation, and each frame whose output
@@ -173,6 +178,8 @@ public:
 
 private:
     VideoTransferStats m_transfer_stats;
+    Xenu::FrameLumaRing m_frame_luma;
+    bool m_frame_luma_hw_logged = false;
     // Emulation-thread only, like the GL context it reads from.
     GlReadback m_gl_readback;
 

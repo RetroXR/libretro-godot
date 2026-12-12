@@ -742,6 +742,25 @@ Dictionary Libretro::GetVideoTransferStats() const
     return m_wrapper->m_video_handler->GetTransferStats();
 }
 
+void Libretro::SetFrameLumaWatch(bool enabled)
+{
+    if (!m_wrapper || !m_wrapper->m_video_handler)
+        return;
+    m_wrapper->m_video_handler->FrameLuma().SetArmed(enabled);
+}
+
+PackedFloat32Array Libretro::TakeFrameLuma()
+{
+    PackedFloat32Array out;
+    if (!m_wrapper || !m_wrapper->m_video_handler)
+        return out;
+    const std::vector<float> got = m_wrapper->m_video_handler->FrameLuma().Take();
+    out.resize(static_cast<int64_t>(got.size()));
+    for (size_t i = 0; i < got.size(); ++i)
+        out.set(static_cast<int64_t>(i), got[i]);
+    return out;
+}
+
 void Libretro::_exit_tree()
 {
     // Synchronous, unlike StopContent(): leaving the tree means this node can be
@@ -1055,6 +1074,8 @@ void Libretro::_bind_methods()
     ClassDB::bind_method(D_METHOD("GetPacingStats"), &Libretro::GetPacingStats);
     ClassDB::bind_method(D_METHOD("SetVideoTransferProfiling", "enabled"), &Libretro::SetVideoTransferProfiling);
     ClassDB::bind_method(D_METHOD("GetVideoTransferStats"), &Libretro::GetVideoTransferStats);
+    ClassDB::bind_method(D_METHOD("SetFrameLumaWatch", "enabled"), &Libretro::SetFrameLumaWatch);
+    ClassDB::bind_method(D_METHOD("TakeFrameLuma"), &Libretro::TakeFrameLuma);
     ClassDB::bind_method(D_METHOD("SetSramPath", "path"), &Libretro::SetSramPath);
     ClassDB::bind_method(D_METHOD("SetPackPath", "path"), &Libretro::SetPackPath);
     ClassDB::bind_method(D_METHOD("SetSramBPath", "path", "memory_id"), &Libretro::SetSramBPath,

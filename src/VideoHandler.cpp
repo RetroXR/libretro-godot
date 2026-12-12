@@ -66,6 +66,8 @@ void VideoHandler::RefreshCallback(const void* data, uint32_t width, uint32_t he
     // as long as the core dupes.
     if (!data || width == 0 || height == 0)
     {
+        if (!instance->IsNetplayReplayVideoMuted())
+            instance->m_video_handler->m_frame_luma.PushRepeat();
         instance->m_video_handler->FinishInFlightFrame(instance, true);
         return;
     }
@@ -77,6 +79,37 @@ void VideoHandler::RefreshCallback(const void* data, uint32_t width, uint32_t he
     {
         instance->m_video_handler->FinishInFlightFrame(instance, false);
         return;
+    }
+
+    // R.O.B. (FrameLuma.hpp): every shown frame's brightness, while watched.
+    {
+        VideoHandler* vh = instance->m_video_handler.get();
+        if (vh->m_frame_luma.IsArmed())
+        {
+            if (data == RETRO_HW_FRAME_BUFFER_VALID)
+            {
+                // A hardware frame is on the GPU; nothing reads it here. No
+                // core R.O.B. works with renders this way (the NES cores are
+                // software), so say so once rather than guess.
+                if (!vh->m_frame_luma_hw_logged)
+                {
+                    vh->m_frame_luma_hw_logged = true;
+                    LogWarning("FrameLuma: hardware-rendered frames are not measured");
+                }
+                vh->m_frame_luma.Push(-1.0f);
+            }
+            else
+            {
+                Xenu::FrameLumaFormat fmt;
+                switch (vh->m_pixel_format)
+                {
+                case RETRO_PIXEL_FORMAT_XRGB8888: fmt = Xenu::FrameLumaFormat::XRGB8888; break;
+                case RETRO_PIXEL_FORMAT_RGB565: fmt = Xenu::FrameLumaFormat::RGB565; break;
+                default: fmt = Xenu::FrameLumaFormat::XRGB1555; break;
+                }
+                vh->m_frame_luma.Push(Xenu::FrameMeanLuma(data, fmt, width, height, pitch));
+            }
+        }
     }
 
     PackedByteArray pixel_data;
