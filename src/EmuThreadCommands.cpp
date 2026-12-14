@@ -2,6 +2,7 @@
 
 #include "Wrapper.hpp"
 #include "Debug.hpp"
+#include "LinkCoordinator.hpp"
 
 namespace Xenu
 {
@@ -61,6 +62,8 @@ void EmuThreadCommandLoadState::Execute(Wrapper& wrapper)
     {
         SavestateContextScope context(wrapper, m_context);
         ok = wrapper.m_core->retro_unserialize(m_data.ptr(), static_cast<size_t>(m_data.size()));
+        if (ok)
+            LinkCoordinator::Get().Renumbered(&wrapper);
         if (!ok)
             LogWarning("LoadState: core refused retro_unserialize (" + std::to_string(m_data.size()) +
                        " bytes) for frame " + std::to_string(m_frame) + ", savestate context " +
@@ -100,7 +103,10 @@ void EmuThreadCommandLoadState::Abandon(Wrapper& wrapper)
 void EmuThreadCommandReset::Execute(Wrapper& wrapper)
 {
     if (wrapper.m_core && wrapper.m_core->retro_reset)
+    {
         wrapper.m_core->retro_reset();
+        LinkCoordinator::Get().Renumbered(&wrapper);
+    }
     else
         LogWarning("Reset failed (no core running?)");
 }

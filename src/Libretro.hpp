@@ -156,13 +156,11 @@ public:
     /// LinkConnect, for when a chain of cables and junctions has joined three
     /// or four machines rather than two.
     bool LinkConnectGroup(const godot::Array& others, const godot::PackedInt32Array& ports);
-    /// Capture/restore the deterministic state outside the linked cores'
-    /// savestates. Used when a netplay peer joins a running linked session.
-    godot::Array LinkCaptureGroup(const godot::Array& others,
-                                  const godot::PackedInt32Array& ports);
-    bool LinkRestoreGroup(const godot::Array& others,
-                          const godot::PackedInt32Array& ports,
-                          const godot::Array& states);
+    /// The link bus state outside the cores' savestates: this machine's whole
+    /// link domain, once every machine in it stands at a frame edge. Empty
+    /// when it cannot be had. Used when a netplay peer joins a linked session.
+    godot::PackedByteArray LinkCaptureBus();
+    bool LinkRestoreBus(const godot::PackedByteArray& state);
     /// How many machines are attached to `port`'s bus, this one included.
     ///
     /// 0 when nothing is cabled to it, or when the core has not attached its

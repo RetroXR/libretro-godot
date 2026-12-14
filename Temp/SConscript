@@ -188,6 +188,8 @@ if (is_macos or is_linux) and env["arch"] == "arm64":
 env.Append(CPPPATH=["external/vulkan-headers/include/"])
 
 sources = Glob("src/*.cpp")
+# The link bus (RetroArch libretro-common link/link_bus.c, vendored).
+sources.append("src/link/link_bus.c")
 if is_macos:
     sources.extend(Glob("src/*.mm"))
     sources.remove(File("src/VulkanContextStub.cpp"))

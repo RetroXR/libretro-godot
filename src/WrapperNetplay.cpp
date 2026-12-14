@@ -469,6 +469,10 @@ bool Wrapper::RollbackRestoreAnchor(int64_t to_frame)
         return false;
     }
     m_input_handler->RestoreNetplayState(state_it->input);
+    // A cabled group loads its bus with the cores; a machine on its own
+    // renumbers its ports.
+    if (!m_np_group)
+        LinkCoordinator::Get().Renumbered(this);
 
     // Drop everything the rewind invalidated: states after the anchor and CRCs
     // captured on the mispredicted timeline.
@@ -573,7 +577,9 @@ void Wrapper::RunNetplayFrame(int64_t frame)
     // its camera on a replayed frame must be holding the blank again before it
     // runs the next, exactly as it was the first time round.
     m_camera_handler->DeliverPending();
+    LinkCoordinator::Get().FrameStart(this);
     m_core->retro_run();
+    LinkCoordinator::Get().FrameEnd(this);
     m_core_ran_frame = true;
 }
 
@@ -799,6 +805,7 @@ bool Wrapper::SetNetplayRollbackGroup(std::shared_ptr<NetplayRollbackGroup> grou
     }
     m_np_group = std::move(group);
     m_np_group_index = index;
+    LinkCoordinator::Get().SetDomain(this, m_np_group.get());
     return true;
 }
 

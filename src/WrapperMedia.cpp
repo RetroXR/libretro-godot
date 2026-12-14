@@ -285,6 +285,7 @@ void Wrapper::ApplyScheduledResets(int64_t frame)
         return;
     for (size_t i = 0; i < count; ++i)
         m_core->retro_reset();
+    LinkCoordinator::Get().Renumbered(this);
     m_np_states.clear();
     m_np_used.clear();
     m_np_crc_pending.clear();

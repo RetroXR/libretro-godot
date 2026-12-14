@@ -25,7 +25,7 @@ ROOT = os.path.dirname(HERE)
 
 # test source -> extra sources it needs from src/
 TESTS = {
-    "link_coordinator_test.cpp": ["LinkCoordinator.cpp"],
+    "link_coordinator_test.cpp": ["LinkCoordinator.cpp", "link/link_bus.c"],
     # Header-only: the encoding is the whole unit, and InputHandler.cpp is not
     # Godot-free the way LinkCoordinator.cpp deliberately is.
     "sensor_index_test.cpp": [],
@@ -54,7 +54,7 @@ TESTS = {
     # A benchmark rather than a test: it prints a cost curve and only fails if
     # the bus cannot be set up. Run it on its own (--only link_bench), because
     # it is slow by design and its numbers want reading, not gating.
-    "link_bench.cpp": ["LinkCoordinator.cpp"],
+    "link_bench.cpp": ["LinkCoordinator.cpp", "link/link_bus.c"],
     # Header-only: Wrapper drives it, but every decision about which memory a
     # save region reads and what it writes is in SaveRegions.hpp.
     "save_regions_test.cpp": [],

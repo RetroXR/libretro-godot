@@ -364,7 +364,7 @@ bool EnvironmentHandler::Callback(uint32_t cmd, void* data)
     case RETRO_ENVIRONMENT_GET_MICROPHONE_INTERFACE:                            return instance->m_microphone_handler->GetMicrophoneInterface(static_cast<retro_microphone_interface*>(data));
     case RETRO_ENVIRONMENT_GET_DEVICE_POWER:                                    return EnvironmentNotImplemented(cmd);
     case RETRO_ENVIRONMENT_SET_NETPACKET_INTERFACE:                             return EnvironmentNotImplemented(cmd);
-    case RETRO_ENVIRONMENT_GET_LINK_INTERFACE:                                   return instance->m_environment_handler->GetLinkInterface(static_cast<retro_link_interface*>(data));
+    case RETRO_ENVIRONMENT_GET_LINK_INTERFACE:                                   return LinkCoordinator::Get().Environment(instance, static_cast<retro_link_interface*>(data));
     case RETRO_ENVIRONMENT_GET_TRANSFER_PAK_INTERFACE:                           return instance->m_environment_handler->GetTransferPakInterface(static_cast<retro_transfer_pak_interface*>(data), instance);
     case RETRO_ENVIRONMENT_GET_CONTROLLER_AUDIO_INTERFACE:                       return instance->m_environment_handler->GetControllerAudioInterface(static_cast<retro_controller_audio_interface*>(data), instance);
     case RETRO_ENVIRONMENT_GET_CONTROLLER_DISPLAY_INTERFACE:                     return instance->m_environment_handler->GetControllerDisplayInterface(static_cast<retro_controller_display_interface*>(data), instance);
@@ -995,22 +995,6 @@ bool EnvironmentHandler::GetClearAllThreadWaitsCb(retro_environment_t* env)
 {
     if (env)
         *env = runloop_clear_all_thread_waits;
-    return true;
-}
-
-bool EnvironmentHandler::GetLinkInterface(retro_link_interface* link_interface)
-{
-    if (!link_interface)
-    {
-        return false;
-    }
-
-    // Every member is the host's, and the trampolines recover the calling
-    // instance from its emulation thread, so one shared table serves every core
-    // in the process. The core is answered whether or not anything is cabled to
-    // it yet: with no peers the bus grants without bound, which is what lets a
-    // core keep a single code path and still run standalone.
-    *link_interface = *LinkCoordinator::Interface();
     return true;
 }
 

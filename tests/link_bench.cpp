@@ -20,6 +20,7 @@
 // advance by whatever it was granted and do it again. Nothing else about the
 // driver is modelled, because nothing else about it takes the lock.
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -125,25 +126,26 @@ static Result RunParty(unsigned machines, uint64_t cycles, uint64_t work_ns)
             {
                 std::this_thread::yield();
             }
+            // Frames of a GBA's span, as link interface v1 has a core run
+            // them: a frame-start advance, a grain at a time to the frame's
+            // end, and a frame-end publish.
+            const uint64_t span = 280896;
+            Xenu::g_bench_current = owners[i];
             uint64_t now = 0;
-            uint64_t step = g_grain;
             while (now < cycles)
             {
-                now += step;
-                BurnNanos(work_ns);
-
-                // Exactly _netlinkEvent: publish, ask for one grain, then take
-                // the smaller of the grain and what was granted.
-                const uint64_t grant = c.Advance(handles[i], now, now + g_grain, now + g_grain);
-                step = g_grain;
-                if (grant != RETRO_LINK_UNBOUNDED && grant > now && (grant - now) < step)
+                c.FrameStart(owners[i]);
+                const uint64_t end = now + span;
+                c.Advance(handles[i], now, now + g_grain, now, nullptr);
+                while (now < end)
                 {
-                    step = grant - now;
+                    BurnNanos(work_ns);
+                    const uint64_t want = std::min(now + g_grain, end);
+                    const uint64_t grant = c.Advance(handles[i], now, now + g_grain, want, nullptr);
+                    now = grant == RETRO_LINK_UNBOUNDED ? want : std::min(std::max(grant, now), end);
                 }
-                if (!step)
-                {
-                    step = 1;
-                }
+                c.Advance(handles[i], end, end + g_grain, end, nullptr);
+                c.FrameEnd(owners[i]);
             }
         });
     }

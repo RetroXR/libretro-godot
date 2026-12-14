@@ -168,6 +168,7 @@ void Wrapper::EmulationThreadLoop()
             // (Dolphin is one) hangs inside it, and the last line says which.
             Log("Teardown: retro_unload_game...");
             m_core->retro_unload_game();
+            LinkCoordinator::Get().DropOwner(this);
             Log("Teardown: retro_unload_game returned");
         }
         if (core_initialized)
@@ -797,7 +798,9 @@ void Wrapper::EmulationThreadLoop()
             m_camera_handler->DeliverPending();
 
             const auto run_began = std::chrono::steady_clock::now();
+            LinkCoordinator::Get().FrameStart(this);
             m_core->retro_run();
+            LinkCoordinator::Get().FrameEnd(this);
             {
                 const uint64_t run_ns = static_cast<uint64_t>(
                     std::chrono::duration_cast<std::chrono::nanoseconds>(

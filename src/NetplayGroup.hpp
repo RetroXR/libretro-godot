@@ -70,7 +70,7 @@ struct NetplayRollbackGroup
     {
         int64_t frame = 0;
         bool cabled = false;
-        std::vector<LinkCoordinator::EndpointState> state;
+        std::vector<uint8_t> state;   ///< the group's link domain, link_bus_save's blob
     };
     std::deque<BusAt> bus;
     static constexpr size_t BUS_RING = 64;
@@ -156,7 +156,7 @@ struct NetplayRollbackGroup
             bus.pop_back();
         BusAt at;
         at.frame = frame;
-        at.cabled = LinkCoordinator::Get().CaptureGroup(ports, at.state);
+        at.cabled = LinkCoordinator::Get().SaveDomain(this, at.state);
         bus.push_back(std::move(at));
         while (bus.size() > BUS_RING)
             bus.pop_front();
@@ -171,19 +171,9 @@ struct NetplayRollbackGroup
             ++it;
         if (it == bus.end())
             return false;
-        if (it->cabled)
-        {
-            if (!LinkCoordinator::Get().RestoreGroup(ports, it->state))
-                return false;
-        }
-        else
-        {
-            // Uncabled then; a cable only ever moves on a confirmed frame, which
-            // no rewind reaches back past, so it must be uncabled now too.
-            std::vector<LinkCoordinator::EndpointState> now;
-            if (LinkCoordinator::Get().CaptureGroup(ports, now))
-                return false;
-        }
+        // No blob: no member had asked for the link then, so there is no bus.
+        if (it->cabled && !LinkCoordinator::Get().LoadDomain(this, it->state))
+            return false;
         bus.erase(std::next(it), bus.end());
         return true;
     }

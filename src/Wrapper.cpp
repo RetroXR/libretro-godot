@@ -221,6 +221,8 @@ bool Wrapper::StopEmulationThreadBounded(uint32_t budget_ms)
     m_running = false;
     m_condition_variable.notify_all();
     m_np_cv.notify_all();
+    // A thread parked in a link advance waits on peers; let it go.
+    LinkCoordinator::Get().DropOwner(this);
     m_stopping = true;
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(budget_ms);
