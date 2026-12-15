@@ -236,6 +236,14 @@ void Wrapper::EmitDiskInfo()
 /// Emulation thread: apply any netplay-scheduled disc op whose frame has
 /// arrived, strictly before running `frame`, so every netplay peer swaps on
 /// the identical frame. Rollback waits for this boundary to be confirmed first.
+///
+/// The tray calls (set_eject_state) act on the SELECTED image. A swap whose
+/// index is the selected one opens the tray, replaces and shuts it, as before.
+/// A swap on any other index is the replace alone: on a core that gives each
+/// index a drive of its own (RetroXR's PUAE with puae_floppy_multidrive_dc, the
+/// Amiga's 1010 as index 1) the eject pair would bounce the selected drive (DF0:)
+/// under the running game. An empty path is "disk out": the core empties that
+/// index and keeps it. An EJECT on another index is that same empty replace.
 void Wrapper::ApplyScheduledDiscOps(int64_t frame)
 {
     std::vector<DiscOp> pending;
@@ -252,10 +260,25 @@ void Wrapper::ApplyScheduledDiscOps(int64_t frame)
         return;
     for (const DiscOp& op : pending)
     {
-        if (op.op == 0)
+        const uint32_t selected = m_environment_handler->GetDiskImageIndex();
+        const bool own_tray = op.index == selected;
+        if (op.op == 0 && own_tray)
         {
             Log("Netplay disc EJECT applied @frame " + std::to_string(frame));
             m_environment_handler->SetDiskEjected(true);
+        }
+        else if (op.op == 0 || op.path.empty())
+        {
+            LogOK("Netplay disc OUT of image " + std::to_string(op.index) + " applied @frame "
+                + std::to_string(frame) + " (selected " + std::to_string(selected) + ", its tray untouched)");
+            m_environment_handler->ReplaceDiskImage(op.index, std::string());
+        }
+        else if (!own_tray)
+        {
+            LogOK("Netplay disc SWAP of image " + std::to_string(op.index) + " applied @frame "
+                + std::to_string(frame) + " -> " + op.path + " (selected " + std::to_string(selected)
+                + ", its tray untouched)");
+            m_environment_handler->ReplaceDiskImage(op.index, op.path);
         }
         else
         {

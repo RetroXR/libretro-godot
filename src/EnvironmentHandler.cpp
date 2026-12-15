@@ -808,6 +808,15 @@ bool EnvironmentHandler::ReplaceDiskImage(uint32_t index, const std::string& pat
     // empty image list, and a core refuses to replace an index it does not have:
     // add the slot first, as RetroArch's "Append Disc" does.
     const uint32_t count = GetDiskImageCount();
+    // An empty path takes the disk out of that index (a core with a drive per index
+    // empties the drive and keeps the entry). An index the list does not have holds
+    // nothing to take out: never append one for it.
+    if (path.empty() && index >= count)
+    {
+        Log("Disk control: image " + std::to_string(index) + " of " + std::to_string(count) +
+            " is not there, so there is nothing to take out");
+        return true;
+    }
     if (index >= count)
     {
         const retro_add_image_index_t add = m_disk_control_ext_callback.add_image_index
