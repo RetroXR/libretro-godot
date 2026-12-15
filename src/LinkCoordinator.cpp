@@ -118,6 +118,8 @@ struct LinkCoordinator::Console
     Affinity affinity = Affinity::Free;
     bool offered = false;    ///< its frames come through RunFrame
     bool foreign_noted = false;
+    bool started = false;        ///< has run a frame: the power-on barrier is behind it
+    unsigned held_calls = 0;     ///< RunFrame calls held at power-on
     // Its standing advance was blocked, when last tested, by console test_by,
     // whose buses then stood at test_changes: still blocked until they move.
     bool test_valid = false;
@@ -146,6 +148,7 @@ struct LinkCoordinator::Port
     unsigned port = 0;
     retro_link_port_t* bp = nullptr;   ///< link_bus's record, once attached
     bool attached = false;
+    bool placed = false;               ///< has stood at an edge of its console since it attached
     int seat = -1;
     uint64_t sent = 0;
     uint64_t delivered = 0;
@@ -500,6 +503,7 @@ retro_link_port_t* LinkCoordinator::Attach(Wrapper* owner, unsigned port, const 
     Port& p = PortFor(*k, port);
     p.bp = bp;
     p.attached = true;
+    p.placed = false;   // placed at its console's next edge
     Reconcile(*k->d);
     ++m_topology_epoch;
     Wake(*k->d, true);
@@ -867,6 +871,9 @@ void LinkCoordinator::FrameEnd(Wrapper* owner)
     link_bus_frame_end(d.bus, k->c);
     k->in_frame = false;
     link_bus_step_end(d.bus);
+    for (auto& p : m_ports)
+        if (p->k == k && p->bp)
+            p->placed = true;
     Reconcile(d);
     // Each port sees its bus change at its own edges.
     ++m_topology_epoch;
@@ -876,6 +883,12 @@ void LinkCoordinator::FrameEnd(Wrapper* owner)
 }
 
 // ── Co-scheduling ───────────────────────────────────────────────────────────
+
+void LinkCoordinator::SetPowerOnBarrier(bool on)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_power_on_barrier = on;
+}
 
 void LinkCoordinator::SetCoschedEnabled(bool on)
 {
@@ -1106,10 +1119,67 @@ void LinkCoordinator::LeadFrame(std::unique_lock<std::mutex>& lock, Console& k, 
     }
 }
 
-void LinkCoordinator::RunFrame(Wrapper* owner, RunFn run, void* user, Affinity affinity)
+/// Whether k, before its first frame, waits for a peer cabled to it. Only
+/// once k's own cabled ports are attached: a console that attaches inside its
+/// first frame (Dolphin does) runs it. Then every peer the room cabled to k must
+/// have attached, the cable be on the bus and the peer have its place on the
+/// timeline, so that no console runs a frame before all of them are placed
+/// together.
+bool LinkCoordinator::HeldAtPowerOn(Console& k)
+{
+    // Places whatever stands at an edge with its ports attached: consoles that
+    // all attached before any frame would otherwise wait for one another.
+    link_bus_step_end(k.d->bus);
+    for (auto& p : m_ports)
+        if (p->bp && p->k->d == k.d && !p->k->in_frame)
+            p->placed = true;
+    bool waiting = false;
+    for (const auto& l : m_links)
+    {
+        const Port* mine = l.first->k == &k ? l.first : (l.second->k == &k ? l.second : nullptr);
+        if (!mine)
+            continue;
+        const Port* peer = mine == l.first ? l.second : l.first;
+        if (!mine->bp)
+            return false;   // k attaches by running
+        if (peer->k->stopping)
+            continue;       // gone: nothing to wait for
+        if (!peer->bp || !peer->placed ||
+            std::find(mine->applied.begin(), mine->applied.end(), peer) == mine->applied.end())
+            waiting = true;   // not attached, not placed on the timeline, or not cabled yet
+    }
+    if (!waiting)
+    {
+        if (k.held_calls)
+            Log("Link: console " + std::to_string(k.c) + " starts with its cabled peers, after " +
+                std::to_string(k.held_calls) + " held calls.");
+        return false;
+    }
+    if (k.held_calls == 0)
+        Log("Link: console " + std::to_string(k.c) + " waits at power-on for a cabled peer.");
+    if (++k.held_calls > POWER_ON_HOLD_LIMIT)
+    {
+        LogWarning("Link: console " + std::to_string(k.c) +
+                   " starts without a cabled peer, which never attached.");
+        return false;
+    }
+    return true;
+}
+
+bool LinkCoordinator::RunFrame(Wrapper* owner, RunFn run, void* user, Affinity affinity)
 {
     std::unique_lock<std::mutex> lock(m_mutex);
     Console* k = FindAnyConsole(owner);
+    if (k && !k->started && !k->stopping && m_power_on_barrier)
+    {
+        if (HeldAtPowerOn(*k))
+        {
+            // Woken by an attach; the timeout keeps a held machine's loop slow.
+            k->cv.wait_for(lock, std::chrono::milliseconds(2));
+            return false;
+        }
+        k->started = true;
+    }
     if (k)
     {
         k->affinity = affinity;
@@ -1121,7 +1191,7 @@ void LinkCoordinator::RunFrame(Wrapper* owner, RunFn run, void* user, Affinity a
             if (want != k)
                 k->lead->dissolving = true;
             LeadFrame(lock, *k, run, user);
-            return;
+            return true;
         }
 
         // A member stands at an edge here: it may leave, or join, now.
@@ -1145,7 +1215,7 @@ void LinkCoordinator::RunFrame(Wrapper* owner, RunFn run, void* user, Affinity a
                 ++m_counters.groups;
                 Log("Link: console " + std::to_string(k->c) + " leads a co-scheduled group.");
                 LeadFrame(lock, *k, run, user);
-                return;
+                return true;
             }
         }
         if (!k->g && want && want != k && want->lead && !want->lead->dissolving && want->lead->d == k->d)
@@ -1170,14 +1240,14 @@ void LinkCoordinator::RunFrame(Wrapper* owner, RunFn run, void* user, Affinity a
                 if (k->co_state == Console::CoState::Done)
                 {
                     k->co_state = Console::CoState::Idle;
-                    return;
+                    return true;
                 }
                 if (k->co_state == Console::CoState::Requested && k->stopping)
                 {
                     // Going, and not started: this frame is not run.
                     k->co_state = Console::CoState::Idle;
                     LeaveGroupLocked(*k);
-                    return;
+                    return true;
                 }
                 if (k->co_state == Console::CoState::Idle)
                     break;   // handed back: run it here
@@ -1188,6 +1258,7 @@ void LinkCoordinator::RunFrame(Wrapper* owner, RunFn run, void* user, Affinity a
     FrameStart(owner);
     run(user);
     FrameEnd(owner);
+    return true;
 }
 
 void LinkCoordinator::LeaveCosched(Wrapper* owner)

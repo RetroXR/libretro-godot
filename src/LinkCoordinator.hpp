@@ -62,7 +62,13 @@ public:
     /// leader, runs its frame on its own thread and the others' frames on
     /// cothreads of that thread, switching to another console wherever an
     /// advance cannot be granted yet. Returns once this console's frame ended.
-    void RunFrame(Wrapper* owner, RunFn run, void* user, Affinity affinity);
+    ///
+    /// Power-on barrier: before its first frame, a console whose cabled ports
+    /// are attached waits while a peer cabled to it (by the room's intent) has
+    /// not attached or joined yet, so cabled machines start on the same tick
+    /// whatever the host's timing. A peer that is gone is not waited for, and
+    /// the wait ends after POWER_ON_HOLD_LIMIT calls. False: held, no frame run.
+    bool RunFrame(Wrapper* owner, RunFn run, void* user, Affinity affinity);
     /// The emulation thread is leaving its frame loop: before retro_unload_game.
     /// A leader first runs every frame it holds to its end.
     void LeaveCosched(Wrapper* owner);
@@ -132,6 +138,10 @@ public:
     static constexpr unsigned DOMAIN_CONSOLES = 32;
     /// Each co-scheduled member's cothread stack (XENU_LINK_COSTACK_MB overrides).
     static constexpr size_t COSCHED_STACK = 8u << 20;
+    /// Calls a console is held at power-on before it starts anyway.
+    static constexpr unsigned POWER_ON_HOLD_LIMIT = 300;
+    /// Tests only: the power-on barrier off, to show what it changes.
+    void SetPowerOnBarrier(bool on);
     /// Off with XENU_LINK_COSCHED=0, or here.
     void SetCoschedEnabled(bool on);
 
@@ -163,6 +173,7 @@ private:
     // Co-scheduling.
     Console* FindAnyConsole(Wrapper* owner);
     Console* DesiredLeader(Console& k);
+    bool     HeldAtPowerOn(Console& k);
     Console* PickLocked(Group& g, bool post);
     bool     BlockedLocked(Console& k, retro_link_wait* const* waits, unsigned n);
     void     ResumeLocked(std::unique_lock<std::mutex>& lock, Group& g, Console& m);
@@ -180,6 +191,7 @@ private:
     std::vector<std::unique_ptr<Port>> m_ports;
     std::vector<std::unique_ptr<Group>> m_groups;
     bool m_cosched = true;
+    bool m_power_on_barrier = true;
     std::vector<std::pair<Port*, Port*>> m_links;   ///< the cables the room seated
     std::vector<std::pair<Wrapper*, std::shared_ptr<SinkClock>>> m_sink_clocks;
     uint64_t m_next_id = 1;

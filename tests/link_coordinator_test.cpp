@@ -459,9 +459,15 @@ struct CoMachine
         return g;
     }
 
+    /// Ports to attach inside the first frame, as Dolphin does, rather than before.
+    std::vector<unsigned> attach_in_frame;
+
     void Body()
     {
         wrapper_ok = wrapper_ok && Xenu::CurrentThreadWrapper() == w;
+        for (unsigned port : attach_in_frame)
+            hs.push_back(Attach(w, port));
+        attach_in_frame.clear();
         ran_on.push_back(std::this_thread::get_id());
         const uint64_t end = tick + SPAN;
         grants.push_back(Adv(tick, tick));
@@ -501,8 +507,12 @@ struct CoMachine
 
     /// The emulation thread: its own pacing between frames, the frame through
     /// RunFrame, and LeaveCosched on the way out.
+    int start_delay_us = 0;   ///< host time before the machine is switched on
+
     void Loop()
     {
+        if (start_delay_us)
+            std::this_thread::sleep_for(std::chrono::microseconds(start_delay_us));
         Xenu::g_test_current = w;
         own = std::this_thread::get_id();
         while (frame < frames && !stop.load())
@@ -732,6 +742,124 @@ static void TestCoschedTwoBound()
         LinkCoordinator::Get().DropOwner(m->w);
 }
 
+/// A hub that attaches inside its first frame (as Dolphin does) and four
+/// machines that attach before theirs, switched on at staggered host times.
+static StarResult RunStaggered(bool barrier, unsigned seed)
+{
+    LinkCoordinator::Get().SetPowerOnBarrier(barrier);
+    std::mt19937 rng(seed);
+    const unsigned n = 5;
+    const int frames = 30;
+    std::vector<std::unique_ptr<CoMachine>> ms;
+    for (unsigned i = 0; i < n; ++i)
+    {
+        ms.push_back(std::make_unique<CoMachine>());
+        CoMachine& m = *ms.back();
+        m.w = Fake();
+        // The hub's first frame, in which it attaches, is before its place on
+        // the bus: one more, so it reaches the others' last edge.
+        m.frames = i == 0 ? frames + 1 : frames;
+        m.rng.seed(seed * 7 + i);
+        m.affinity = i == 0 ? LinkCoordinator::Affinity::Bound : LinkCoordinator::Affinity::Free;
+        // The hub comes up last, as Dolphin does, after the others may have run.
+        m.start_delay_us = i == 0 ? 20000 + static_cast<int>(rng() % 20000) : static_cast<int>(rng() % 5000);
+    }
+    // The room's cables, before anything runs; the hub's ports attach later.
+    for (unsigned i = 1; i < n; ++i)
+    {
+        ms[i]->hs.push_back(Attach(ms[i]->w, 0));
+        LinkCoordinator::Get().Connect(ms[0]->w, i - 1, ms[i]->w, 0);
+        ms[0]->attach_in_frame.push_back(i - 1);
+    }
+    ms[0]->send_on = {3, 9, 20};
+    for (unsigned i = 1; i < n; ++i)
+        ms[i]->send_on = {static_cast<int>(2 + i), 15};
+    {
+        Watchdog dog("staggered power-on");
+        std::vector<std::thread> ts;
+        // Without the barrier the machines' bus times differ in length: each is
+        // switched off when it is done, so none waits on one that has stopped.
+        for (auto& m : ms)
+            ts.emplace_back([&m, barrier] {
+                m->Loop();
+                if (!barrier)
+                    LinkCoordinator::Get().DropOwner(m->w);
+            });
+        for (auto& t : ts)
+            t.join();
+    }
+    StarResult r;
+    for (auto& m : ms)
+    {
+        r.grants.push_back(m->grants);
+        r.got.push_back(m->got);
+        LinkCoordinator::Get().DropOwner(m->w);
+    }
+    LinkCoordinator::Get().SetPowerOnBarrier(true);
+    return r;
+}
+
+static void TestPowerOnBarrier()
+{
+    std::printf("T14 cabled machines switched on at staggered host times start together\n");
+    const StarResult first = RunStaggered(true, 1);
+    bool bounded = false;
+    for (uint64_t g : first.grants[1])
+        bounded = bounded || g != RETRO_LINK_UNBOUNDED;
+    Check(bounded, "the hub bounds the others from their first frame");
+    bool same = true;
+    for (unsigned run = 2; run < 8 && same; ++run)
+    {
+        const StarResult r = RunStaggered(true, run);
+        same = r.grants == first.grants && r.got == first.got;
+    }
+    Check(same, "6 more staggered starts give the same grants and messages");
+    bool differs = false;
+    for (unsigned run = 1; run < 4 && !differs; ++run)
+    {
+        const StarResult r = RunStaggered(false, run);
+        differs = r.grants != first.grants || r.got != first.got;
+    }
+    Check(differs, "without the barrier, a staggered start changes them");
+}
+
+static void TestPowerOnPeerNeverAttaches()
+{
+    std::printf("T15 a cabled peer that never attaches holds a machine only so long\n");
+    CoMachine a;
+    a.w = Fake();
+    a.frames = 3;
+    Wrapper* ghost = Fake();
+    a.hs.push_back(Attach(a.w, 0));
+    // Cabled to a machine whose core never takes the link interface.
+    LinkCoordinator::Get().Connect(a.w, 0, ghost, 0);
+    {
+        Watchdog dog("peer never attaches", 30);
+        std::thread t([&a] { a.Loop(); });
+        t.join();
+    }
+    Check(a.frame == 3, "it starts anyway, after the hold limit");
+    LinkCoordinator::Get().DropOwner(a.w);
+    LinkCoordinator::Get().DropOwner(ghost);
+
+    CoMachine b;
+    b.w = Fake();
+    b.frames = 3;
+    Wrapper* gone = Fake();
+    b.hs.push_back(Attach(b.w, 0));
+    LinkCoordinator::Get().Connect(b.w, 0, gone, 0);
+    LinkCoordinator::Get().DropOwner(gone);
+    const auto t0 = std::chrono::steady_clock::now();
+    {
+        Watchdog dog("peer gone", 30);
+        std::thread t([&b] { b.Loop(); });
+        t.join();
+    }
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    Check(b.frame == 3 && ms < 200, "a peer that is gone is not waited for");
+    LinkCoordinator::Get().DropOwner(b.w);
+}
+
 int main()
 {
     TestHandshake();
@@ -747,6 +875,8 @@ int main()
     TestCoschedTeardown(5, 0, "T11 the leader stopped mid-frame");
     TestCoschedStopAll();
     TestCoschedTwoBound();
+    TestPowerOnBarrier();
+    TestPowerOnPeerNeverAttaches();
     if (g_failures)
     {
         std::printf("%d FAILED\n", g_failures);

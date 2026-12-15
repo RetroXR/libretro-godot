@@ -805,10 +805,17 @@ void Wrapper::EmulationThreadLoop()
             // On a cable the frame may run on another machine's thread, among
             // that machine's own: see LinkCoordinator::RunFrame. A machine whose
             // core holds a render context stays on its own thread.
-            LinkCoordinator::Get().RunFrame(
+            const bool ran = LinkCoordinator::Get().RunFrame(
                 this, [](void* user) { static_cast<Wrapper*>(user)->m_core->retro_run(); }, this,
                 m_video_handler->GetHwContextType() == RETRO_HW_CONTEXT_NONE
                     ? LinkCoordinator::Affinity::Free : LinkCoordinator::Affinity::Bound);
+            if (!ran)
+            {
+                // Held at power-on for a cabled peer: no frame ran, so none is
+                // counted, but the slot is spent so the loop stays paced.
+                next_call_due += frame_dur;
+                continue;
+            }
             {
                 const uint64_t run_ns = static_cast<uint64_t>(
                     std::chrono::duration_cast<std::chrono::nanoseconds>(
