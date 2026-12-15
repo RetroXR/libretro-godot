@@ -25,7 +25,7 @@ ROOT = os.path.dirname(HERE)
 
 # test source -> extra sources it needs from src/
 TESTS = {
-    "link_coordinator_test.cpp": ["LinkCoordinator.cpp", "link/link_bus.c"],
+    "link_coordinator_test.cpp": ["LinkCoordinator.cpp", "CoThread.cpp", "link/link_bus.c"],
     # Header-only: the encoding is the whole unit, and InputHandler.cpp is not
     # Godot-free the way LinkCoordinator.cpp deliberately is.
     "sensor_index_test.cpp": [],
@@ -54,7 +54,7 @@ TESTS = {
     # A benchmark rather than a test: it prints a cost curve and only fails if
     # the bus cannot be set up. Run it on its own (--only link_bench), because
     # it is slow by design and its numbers want reading, not gating.
-    "link_bench.cpp": ["LinkCoordinator.cpp", "link/link_bus.c"],
+    "link_bench.cpp": ["LinkCoordinator.cpp", "CoThread.cpp", "link/link_bus.c"],
     # Header-only: Wrapper drives it, but every decision about which memory a
     # save region reads and what it writes is in SaveRegions.hpp.
     "save_regions_test.cpp": [],
@@ -110,7 +110,7 @@ def build_posix(test_src, extra, out_exe, workdir):
     cxx = os.environ.get("CXX") or shutil.which("g++") or shutil.which("clang++")
     if not cxx:
         raise SystemExit("no C++ compiler found; set CXX")
-    cmd = [cxx, "-std=c++17", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-pthread"]
+    cmd = [cxx, "-std=c++17", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-pthread", "-DLIBCO_MP"]
     for i in INCLUDES:
         cmd += ["-I", i]
     cmd += [test_src] + extra + ["-o", out_exe]
@@ -139,6 +139,9 @@ def main():
             name = os.path.splitext(src)[0]
             test_src = os.path.join(HERE, src)
             extra = [os.path.join(ROOT, "src", e) for e in extra_names]
+            # CoThread.cpp switches with libco off Windows (fibers on it).
+            if not windows and "CoThread.cpp" in extra_names:
+                extra.append(os.path.join(ROOT, "external", "libretro-common", "libco", "libco.c"))
             out_exe = os.path.join(workdir, name + (".exe" if windows else ""))
 
             print("=== %s ===" % name, flush=True)

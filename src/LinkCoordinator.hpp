@@ -20,6 +20,8 @@ class Wrapper;
 
 /// The instance running on the calling thread, or null. Defined in Wrapper.cpp.
 Wrapper* CurrentThreadWrapper();
+/// Sets it: a co-scheduled console's frame runs on its leader's thread.
+void SwitchThreadWrapper(Wrapper* wrapper);
 
 /// The frontend side of the link interface (v1), for every core in the process.
 ///
@@ -45,6 +47,25 @@ public:
     void FrameStart(Wrapper* owner);
     void FrameEnd(Wrapper* owner);
     void Renumbered(Wrapper* owner);
+
+    /// How a console's frame may be run. Free: on any thread. Bound: only on
+    /// its own (a hardware render context, or anything else tied to it).
+    enum class Affinity
+    {
+        Free,
+        Bound,
+    };
+    using RunFn = void (*)(void* user);
+
+    /// One frame of `owner`, from its emulation thread: FrameStart, run(user),
+    /// FrameEnd. Consoles cabled together are co-scheduled: one of them, the
+    /// leader, runs its frame on its own thread and the others' frames on
+    /// cothreads of that thread, switching to another console wherever an
+    /// advance cannot be granted yet. Returns once this console's frame ended.
+    void RunFrame(Wrapper* owner, RunFn run, void* user, Affinity affinity);
+    /// The emulation thread is leaving its frame loop: before retro_unload_game.
+    /// A leader first runs every frame it holds to its end.
+    void LeaveCosched(Wrapper* owner);
 
     /// The machine is going: its ports leave at once, a parked advance
     /// returns, and its later calls answer as for a port not attached.
@@ -89,6 +110,9 @@ public:
         uint64_t advance_calls = 0;
         uint64_t advance_waits = 0;
         uint64_t wakes = 0;
+        uint64_t co_switches = 0;   ///< a co-scheduled console resumed on its leader's thread
+        uint64_t co_parks = 0;      ///< a co-scheduled advance handed the thread on
+        uint64_t groups = 0;        ///< co-scheduled groups formed
     };
     Counters CountersSnapshot() const;
     void ResetCounters();
@@ -106,6 +130,10 @@ public:
     void        AdvanceMulti(retro_link_wait* const* waits, unsigned count);
 
     static constexpr unsigned DOMAIN_CONSOLES = 32;
+    /// Each co-scheduled member's cothread stack (XENU_LINK_COSTACK_MB overrides).
+    static constexpr size_t COSCHED_STACK = 8u << 20;
+    /// Off with XENU_LINK_COSCHED=0, or here.
+    void SetCoschedEnabled(bool on);
 
 private:
     LinkCoordinator() = default;
@@ -113,6 +141,7 @@ private:
     struct Domain;
     struct Console;
     struct Port;
+    struct Group;
 
     Domain&  DomainFor(const void* key);
     Console* FindConsole(Wrapper* owner);
@@ -129,12 +158,27 @@ private:
     void     AdvanceLocked(std::unique_lock<std::mutex>& lock, Console& k, retro_link_wait* const* waits,
                            unsigned count);
     void     ForgetLocked(Console& k);
+    void     FrameStartImpl(Wrapper* owner, bool may_wait);
+
+    // Co-scheduling.
+    Console* FindAnyConsole(Wrapper* owner);
+    Console* DesiredLeader(Console& k);
+    Console* PickLocked(Group& g, bool post);
+    void     ResumeLocked(std::unique_lock<std::mutex>& lock, Group& g, Console& m);
+    void     HandBackLocked(Group& g);
+    void     LeaveGroupLocked(Console& m);
+    bool     TryDissolveLocked(Group& g);
+    void     LeadFrame(std::unique_lock<std::mutex>& lock, Console& k, RunFn run, void* user);
+    void     CoFrame(Console& k);
+    static void CoEntry();
 
     mutable std::mutex m_mutex;
     std::vector<std::unique_ptr<Domain>> m_domains;
     std::vector<std::unique_ptr<Console>> m_consoles;
     std::vector<std::pair<Wrapper*, const void*>> m_domain_of;
     std::vector<std::unique_ptr<Port>> m_ports;
+    std::vector<std::unique_ptr<Group>> m_groups;
+    bool m_cosched = true;
     std::vector<std::pair<Port*, Port*>> m_links;   ///< the cables the room seated
     std::vector<std::pair<Wrapper*, std::shared_ptr<SinkClock>>> m_sink_clocks;
     uint64_t m_next_id = 1;

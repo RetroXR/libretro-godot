@@ -12,7 +12,9 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <map>
+#include <set>
 #include <random>
 #include <string>
 #include <thread>
@@ -26,6 +28,7 @@ namespace Xenu
 {
 thread_local Wrapper* g_test_current = nullptr;
 Wrapper* CurrentThreadWrapper() { return g_test_current; }
+void SwitchThreadWrapper(Wrapper* w) { g_test_current = w; }
 
 void Debug::Log_(const std::string&, const char*) {}
 void Debug::LogOK_(const std::string&, const char*) {}
@@ -398,6 +401,337 @@ static void TestSlotsReused()
     Check(all, "twice as many machines as slots, one after another");
 }
 
+// ── Co-scheduling ───────────────────────────────────────────────────────────
+
+/// A machine whose frames go through RunFrame, as the emulation thread's do,
+/// on any number of ports: a hub (a GameCube with four GBAs) advances them all.
+struct CoMachine
+{
+    Wrapper* w = nullptr;
+    LinkCoordinator::Affinity affinity = LinkCoordinator::Affinity::Free;
+    std::vector<retro_link_port_t*> hs;
+    uint64_t tick = 0;
+    int frame = 0;
+    int frames = 0;
+    std::vector<uint64_t> grants;
+    std::vector<std::pair<uint64_t, std::vector<uint8_t>>> got;
+    std::vector<int> send_on;
+    std::vector<std::thread::id> ran_on;   ///< the thread each frame ran on
+    std::thread::id own;                   ///< its emulation thread
+    std::mt19937 rng;
+    bool jitter = false;
+    bool wrapper_ok = true;                ///< CurrentThreadWrapper was this machine throughout
+    std::atomic<bool> stop{false};
+    std::atomic<bool> finished{false};
+
+    void Drain()
+    {
+        for (retro_link_port_t* h : hs)
+            for (;;)
+            {
+                uint8_t buf[64];
+                size_t len = sizeof(buf);
+                uint64_t at = 0;
+                if (!LinkCoordinator::Get().Recv(h, &at, nullptr, buf, &len))
+                    break;
+                got.emplace_back(at, std::vector<uint8_t>(buf, buf + len));
+            }
+    }
+
+    uint64_t Adv(uint64_t local, uint64_t req)
+    {
+        std::vector<retro_link_wait> ws(hs.size());
+        std::vector<retro_link_wait*> list;
+        for (size_t i = 0; i < hs.size(); ++i)
+        {
+            ws[i].handle = hs[i];
+            ws[i].local_tick = local;
+            ws[i].safe_tick = local + GRAIN;
+            ws[i].request_tick = req;
+            ws[i].wake_flags = RETRO_LINK_WAKE_NONE;
+            list.push_back(&ws[i]);
+        }
+        LinkCoordinator::Get().AdvanceMulti(list.data(), static_cast<unsigned>(list.size()));
+        wrapper_ok = wrapper_ok && Xenu::CurrentThreadWrapper() == w;
+        uint64_t g = RETRO_LINK_UNBOUNDED;
+        for (auto& e : ws)
+            g = std::min(g, e.grant);
+        return g;
+    }
+
+    void Body()
+    {
+        wrapper_ok = wrapper_ok && Xenu::CurrentThreadWrapper() == w;
+        ran_on.push_back(std::this_thread::get_id());
+        const uint64_t end = tick + SPAN;
+        grants.push_back(Adv(tick, tick));
+        Drain();
+        bool sent = false;
+        while (tick < end)
+        {
+            // A busy stretch, not a sleep: co-scheduled, every machine's frame
+            // shares one thread, and a sleep of a few microseconds is a
+            // millisecond or more on Windows.
+            if (jitter && rng() % 8 == 0)
+            {
+                const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(rng() % 100);
+                while (std::chrono::steady_clock::now() < until)
+                {
+                }
+            }
+            if (!sent && std::find(send_on.begin(), send_on.end(), frame) != send_on.end())
+            {
+                const uint8_t b = static_cast<uint8_t>(frame);
+                for (retro_link_port_t* h : hs)
+                    LinkCoordinator::Get().Send(h, tick + GRAIN, RETRO_LINK_BROADCAST, &b, 1);
+                sent = true;
+            }
+            const uint64_t want = std::min(tick + GRAIN, end);
+            const uint64_t g = Adv(tick, want);
+            grants.push_back(g);
+            Drain();
+            tick = (g == RETRO_LINK_UNBOUNDED) ? want : std::min(std::max(g, tick), end);
+        }
+        Adv(end, end);
+        Drain();
+        ++frame;
+    }
+
+    static void Run(void* user) { static_cast<CoMachine*>(user)->Body(); }
+
+    /// The emulation thread: its own pacing between frames, the frame through
+    /// RunFrame, and LeaveCosched on the way out.
+    void Loop()
+    {
+        Xenu::g_test_current = w;
+        own = std::this_thread::get_id();
+        while (frame < frames && !stop.load())
+        {
+            if (jitter && rng() % 4 == 0)
+                std::this_thread::sleep_for(std::chrono::microseconds(rng() % 200));
+            LinkCoordinator::Get().RunFrame(w, &CoMachine::Run, this, affinity);
+        }
+        LinkCoordinator::Get().LeaveCosched(w);
+        finished = true;
+    }
+};
+
+/// Fails the run rather than hanging it.
+struct Watchdog
+{
+    std::atomic<bool> done{false};
+    std::thread t;
+    explicit Watchdog(const char* what, int seconds = 20)
+        : t([this, what, seconds] {
+              const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+              while (!done.load())
+              {
+                  if (std::chrono::steady_clock::now() > deadline)
+                  {
+                      std::printf("  FAIL  hung: %s\n", what);
+                      std::fflush(stdout);
+                      std::_Exit(3);
+                  }
+                  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+              }
+          })
+    {
+    }
+    ~Watchdog()
+    {
+        done = true;
+        t.join();
+    }
+};
+
+/// n machines in a star: machine 0 has a port per peer, each peer one port.
+/// Machine 0 is Bound when `hub_bound` (a GameCube), and leads.
+static std::vector<std::unique_ptr<CoMachine>> MakeStar(unsigned n, bool hub_bound, bool jitter, int frames,
+                                                        unsigned seed)
+{
+    std::vector<std::unique_ptr<CoMachine>> ms;
+    for (unsigned i = 0; i < n; ++i)
+    {
+        ms.push_back(std::make_unique<CoMachine>());
+        CoMachine& m = *ms.back();
+        m.w = Fake();
+        m.frames = frames;
+        m.jitter = jitter;
+        m.rng.seed(seed * 31 + i);
+        m.affinity = (i == 0 && hub_bound) ? LinkCoordinator::Affinity::Bound : LinkCoordinator::Affinity::Free;
+    }
+    for (unsigned i = 1; i < n; ++i)
+    {
+        ms[0]->hs.push_back(Attach(ms[0]->w, i - 1));
+        ms[i]->hs.push_back(Attach(ms[i]->w, 0));
+        LinkCoordinator::Get().Connect(ms[0]->w, i - 1, ms[i]->w, 0);
+    }
+    ms[0]->send_on = {3, 9, 20};
+    for (unsigned i = 1; i < n; ++i)
+        ms[i]->send_on = {static_cast<int>(2 + i), 15};
+    return ms;
+}
+
+struct StarResult
+{
+    std::vector<std::vector<uint64_t>> grants;
+    std::vector<std::vector<std::pair<uint64_t, std::vector<uint8_t>>>> got;
+    bool wrapper_ok = true;
+    bool members_on_leader = true;   ///< every member's last frames ran on the leader's thread
+    bool leader_on_own = true;       ///< every leader frame ran on its own thread
+    uint64_t switches = 0;
+    uint64_t parks = 0;
+};
+
+static StarResult RunStar(unsigned n, bool hub_bound, bool jitter, bool cosched, int frames, unsigned seed)
+{
+    LinkCoordinator::Get().SetCoschedEnabled(cosched);
+    LinkCoordinator::Get().ResetCounters();
+    auto ms = MakeStar(n, hub_bound, jitter, frames, seed);
+    {
+        Watchdog dog("a co-scheduled star");
+        std::vector<std::thread> ts;
+        for (auto& m : ms)
+            ts.emplace_back([&m] { m->Loop(); });
+        for (auto& t : ts)
+            t.join();
+    }
+    StarResult r;
+    // The leader: the Bound hub, else the lowest bus index, which is machine 0
+    // too (it attached first).
+    const std::thread::id leader = ms[0]->own;
+    for (unsigned i = 0; i < n; ++i)
+    {
+        CoMachine& m = *ms[i];
+        r.grants.push_back(m.grants);
+        r.got.push_back(m.got);
+        r.wrapper_ok = r.wrapper_ok && m.wrapper_ok;
+        if (i == 0)
+            for (auto id : m.ran_on)
+                r.leader_on_own = r.leader_on_own && id == m.own;
+        else if (m.ran_on.size() > 4)
+            for (size_t f = m.ran_on.size() - 4; f < m.ran_on.size() - 1; ++f)
+                r.members_on_leader = r.members_on_leader && m.ran_on[f] == leader;
+    }
+    const auto counters = LinkCoordinator::Get().CountersSnapshot();
+    r.switches = counters.co_switches;
+    r.parks = counters.co_parks;
+    for (auto& m : ms)
+        LinkCoordinator::Get().DropOwner(m->w);
+    LinkCoordinator::Get().SetCoschedEnabled(true);
+    return r;
+}
+
+static void TestCoschedStar(unsigned n, bool hub_bound, const char* title)
+{
+    std::printf("%s\n", title);
+    const int frames = 40;
+    const StarResult threads = RunStar(n, hub_bound, false, false, frames, 1);
+    Check(threads.switches == 0, "with co-scheduling off, nothing switches");
+    const StarResult co = RunStar(n, hub_bound, false, true, frames, 1);
+    Check(co.switches > 0 && co.parks > 0, "co-scheduled: members switch and park on the leader's thread");
+    Check(co.members_on_leader, "every member's frames run on the leader's thread");
+    Check(co.leader_on_own, "the leader's frames run on its own thread");
+    Check(co.wrapper_ok, "CurrentThreadWrapper is the running machine on every switch");
+    bool bounded = false;
+    for (uint64_t g : co.grants[0])
+        bounded = bounded || g != RETRO_LINK_UNBOUNDED;
+    Check(bounded, "the cables bound them");
+    Check(co.grants == threads.grants, "the same grants as one thread per machine");
+    Check(co.got == threads.got, "the same messages, at the same ticks");
+    size_t msgs = 0;
+    for (auto& g : co.got)
+        msgs += g.size();
+    Check(msgs > 0, "messages arrive");
+    bool same = true;
+    for (unsigned run = 0; run < 6 && same; ++run)
+    {
+        const StarResult j = RunStar(n, hub_bound, true, true, frames, 100 + run);
+        same = j.grants == threads.grants && j.got == threads.got && j.wrapper_ok;
+    }
+    Check(same, "6 jittered co-scheduled runs give the same grants and messages");
+}
+
+/// Stops machine `victim` part way, as StopEmulationThread does: its loop is
+/// told to stop, then its ports are dropped. Everyone else runs to the end.
+static void TestCoschedTeardown(unsigned n, unsigned victim, const char* title)
+{
+    std::printf("%s\n", title);
+    LinkCoordinator::Get().ResetCounters();
+    auto ms = MakeStar(n, true, true, 400, 7 + victim);
+    bool ok = true;
+    {
+        Watchdog dog(title);
+        std::vector<std::thread> ts;
+        for (auto& m : ms)
+            ts.emplace_back([&m] { m->Loop(); });
+        // Mid-run, and very likely mid-frame.
+        while (ms[victim]->frame < 30)
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        ms[victim]->stop = true;
+        LinkCoordinator::Get().DropOwner(ms[victim]->w);
+        ts[victim].join();
+        ok = ok && ms[victim]->finished.load();
+        for (size_t i = 0; i < ts.size(); ++i)
+            if (i != victim)
+                ts[i].join();
+    }
+    const auto counters = LinkCoordinator::Get().CountersSnapshot();
+    Check(ok && counters.co_switches > 0, "the stopped machine's thread leaves");
+    bool rest = true;
+    for (unsigned i = 0; i < n; ++i)
+        if (i != victim)
+            rest = rest && ms[i]->frame == ms[i]->frames && ms[i]->wrapper_ok;
+    Check(rest, "every other machine runs all its frames");
+    for (auto& m : ms)
+        LinkCoordinator::Get().DropOwner(m->w);
+}
+
+static void TestCoschedStopAll()
+{
+    std::printf("T12 a co-scheduled group stopped all at once, mid-frame\n");
+    auto ms = MakeStar(5, true, true, 100000, 99);
+    Watchdog dog("stop all");
+    std::vector<std::thread> ts;
+    for (auto& m : ms)
+        ts.emplace_back([&m] { m->Loop(); });
+    while (ms[3]->frame < 20)
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+    // In the order the room happens to stop them.
+    for (unsigned i : {2u, 0u, 4u, 1u, 3u})
+    {
+        ms[i]->stop = true;
+        LinkCoordinator::Get().DropOwner(ms[i]->w);
+    }
+    for (auto& t : ts)
+        t.join();
+    bool all = true;
+    for (auto& m : ms)
+        all = all && m->finished.load();
+    Check(all, "every thread leaves");
+}
+
+static void TestCoschedTwoBound()
+{
+    std::printf("T13 two machines bound to their own threads are not co-scheduled\n");
+    LinkCoordinator::Get().ResetCounters();
+    auto ms = MakeStar(2, true, false, 20, 3);
+    ms[1]->affinity = LinkCoordinator::Affinity::Bound;
+    {
+        Watchdog dog("two bound");
+        std::vector<std::thread> ts;
+        for (auto& m : ms)
+            ts.emplace_back([&m] { m->Loop(); });
+        for (auto& t : ts)
+            t.join();
+    }
+    const auto counters = LinkCoordinator::Get().CountersSnapshot();
+    Check(counters.groups == 0 && counters.co_switches == 0, "each runs on its own thread");
+    Check(ms[0]->frame == 20 && ms[1]->frame == 20, "and both run");
+    for (auto& m : ms)
+        LinkCoordinator::Get().DropOwner(m->w);
+}
+
 int main()
 {
     TestHandshake();
@@ -407,6 +741,12 @@ int main()
     TestMulti();
     TestDomainState();
     TestSlotsReused();
+    TestCoschedStar(2, false, "T8 two machines co-scheduled");
+    TestCoschedStar(5, true, "T9 a hub and four co-scheduled on its thread");
+    TestCoschedTeardown(5, 2, "T10 a member stopped mid-frame");
+    TestCoschedTeardown(5, 0, "T11 the leader stopped mid-frame");
+    TestCoschedStopAll();
+    TestCoschedTwoBound();
     if (g_failures)
     {
         std::printf("%d FAILED\n", g_failures);

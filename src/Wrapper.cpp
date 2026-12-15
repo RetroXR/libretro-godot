@@ -54,6 +54,11 @@ Wrapper* CurrentThreadWrapper()
 {
     return t_current_wrapper;
 }
+
+void SwitchThreadWrapper(Wrapper* wrapper)
+{
+    t_current_wrapper = wrapper;
+}
 // Locate a core inside <root>/cores. Android cores are conventionally named
 // "<name>_libretro_android.so" but not universally (azahar ships as plain
 // "azahar_libretro.so"), so try every convention the platform can use and take

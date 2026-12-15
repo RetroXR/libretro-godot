@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <deque>
 
+#include "CoThread.hpp"
 #include "Debug.hpp"
 
 namespace Xenu
@@ -48,6 +49,22 @@ bool SpinAllowed()
     static const bool allowed = std::thread::hardware_concurrency() >= 4;
     return allowed;
 }
+
+bool CoschedFromEnv()
+{
+    const char* v = std::getenv("XENU_LINK_COSCHED");
+    return !(v && v[0] == '0');
+}
+
+size_t CoschedStack(size_t fallback)
+{
+    const char* v = std::getenv("XENU_LINK_COSTACK_MB");
+    const long mb = v ? std::strtol(v, nullptr, 10) : 0;
+    return mb > 0 && mb <= 256 ? static_cast<size_t>(mb) << 20 : fallback;
+}
+
+/// The console a new cothread starts on: set just before its first switch.
+thread_local void* t_co_entry = nullptr;
 }
 
 struct LinkCoordinator::Domain
@@ -74,6 +91,45 @@ struct LinkCoordinator::Console
     retro_link_wait* const* wait_list = nullptr;   ///< the parked advance's entries
     unsigned wait_n = 0;
     std::condition_variable cv;
+
+    // An advance's working copy: the console's own, as a co-scheduled console
+    // leaves one standing while another runs on the same thread.
+    std::vector<retro_link_wait> adv_local;
+    std::vector<unsigned> adv_from;
+    std::vector<Port*> adv_ports;
+    std::vector<retro_link_wait*> adv_list;
+
+    // Co-scheduling. A member's frame runs on `co`, on its leader's thread.
+    enum class CoState
+    {
+        Idle,        ///< at an edge, no frame asked for
+        Requested,   ///< its emulation thread asks for a frame
+        Running,
+        Parked,      ///< in an advance not grantable when it was made
+        Done,        ///< the frame ended; its emulation thread not yet told
+    };
+    Group* g = nullptr;      ///< the group it is a member of
+    Group* lead = nullptr;   ///< the group it leads
+    Co::Handle co = nullptr;
+    Co::Handle ret = nullptr;   ///< the leader's context it returns to
+    CoState co_state = CoState::Idle;
+    RunFn run = nullptr;
+    void* user = nullptr;
+    Affinity affinity = Affinity::Free;
+    bool offered = false;    ///< its frames come through RunFrame
+    uint64_t admitted = 0;   ///< the leader's step its last frame started in
+};
+
+struct LinkCoordinator::Group
+{
+    Domain* d = nullptr;
+    Console* leader = nullptr;
+    std::vector<Console*> members;    ///< not the leader; by bus index
+    std::thread::id tid;              ///< the leader's thread
+    Console* current = nullptr;       ///< the member running now
+    uint64_t step = 0;                ///< the leader's frames
+    bool dissolving = false;
+    bool leader_waiting = false;
 };
 
 struct LinkCoordinator::Port
@@ -180,7 +236,7 @@ LinkCoordinator::Console* LinkCoordinator::ConsoleFor(Wrapper* owner)
     // A stopped console of the same owner is done with: its thread has left.
     m_consoles.erase(std::remove_if(m_consoles.begin(), m_consoles.end(),
                                     [owner](const std::unique_ptr<Console>& k)
-                                    { return k->owner == owner && k->stopping && !k->parked; }),
+                                    { return k->owner == owner && k->stopping && !k->parked && !k->g && !k->lead; }),
                      m_consoles.end());
 
     const void* key = nullptr;
@@ -266,6 +322,13 @@ void LinkCoordinator::Wake(Domain& d, bool all)
             k->cv.notify_one();
         }
     }
+    // A leader with nothing to run sleeps until a member can run.
+    for (auto& g : m_groups)
+        if (g->d == &d && g->leader_waiting && PickLocked(*g, false))
+        {
+            ++m_counters.wakes;
+            g->leader->cv.notify_one();
+        }
 }
 
 bool LinkCoordinator::AllAtEdge(const Domain& d) const
@@ -577,11 +640,11 @@ void LinkCoordinator::AdvanceMulti(retro_link_wait* const* waits, unsigned count
 void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console& k,
                                     retro_link_wait* const* waits, unsigned count)
 {
-    // Kept per thread so an advance makes no allocation once warmed up.
-    thread_local std::vector<retro_link_wait> local;
-    thread_local std::vector<unsigned> from;
-    thread_local std::vector<Port*> ports;
-    thread_local std::vector<retro_link_wait*> list;
+    // The console's own, so an advance makes no allocation once warmed up.
+    std::vector<retro_link_wait>& local = k.adv_local;
+    std::vector<unsigned>& from = k.adv_from;
+    std::vector<Port*>& ports = k.adv_ports;
+    std::vector<retro_link_wait*>& list = k.adv_list;
     local.clear();
     from.clear();
     ports.clear();
@@ -616,11 +679,44 @@ void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console&
         ++p->cost.advance_calls;
 
     const bool measure = MeasureWaits();
+    const std::thread::id self = std::this_thread::get_id();
     while (!k.stopping && !link_bus_released(d.bus) && !link_bus_grantable(d.bus, k.c, list.data(), n))
     {
+        // A co-scheduled member on its cothread hands the thread back to its
+        // leader, which runs another console and resumes this one once the
+        // advance can be granted.
+        if (k.g && k.g->current == &k && k.g->tid == self)
+        {
+            ++m_counters.advance_waits;
+            ++m_counters.co_parks;
+            for (Port* p : ports)
+                ++p->cost.advance_waits;
+            k.co_state = Console::CoState::Parked;
+            k.wait_list = list.data();
+            k.wait_n = n;
+            Co::Handle ret = k.ret;
+            lock.unlock();
+            Co::Switch(ret);
+            lock.lock();
+            k.wait_list = nullptr;
+            k.wait_n = 0;
+            continue;
+        }
+        // A leader runs a member that can run instead of waiting for it.
+        Group* g = k.lead;
+        const bool leads = g && !g->members.empty() && g->tid == self && !g->current;
+        if (leads)
+        {
+            if (Console* m = PickLocked(*g, false))
+            {
+                ResumeLocked(lock, *g, *m);
+                continue;
+            }
+        }
         // Watch for a peer's publish a moment before sleeping. Nothing here may
-        // touch the bus or a port while the lock is released.
-        if (SpinAllowed())
+        // touch the bus or a port while the lock is released. Never in a
+        // co-scheduled group: every peer that could publish runs on this thread.
+        else if (SpinAllowed() && !(k.g && k.g->tid == self))
         {
             const uint64_t seen = m_epoch.load(std::memory_order_acquire);
             lock.unlock();
@@ -650,10 +746,15 @@ void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console&
         k.parked = true;
         k.wait_list = list.data();
         k.wait_n = n;
-        // Woken when the advance can be granted. The timeout only re-tests the
-        // same condition, so it cannot change a grant, which is a function of
-        // what the consoles publish; it keeps a missed wake from becoming a hang.
+        if (leads)
+            g->leader_waiting = true;
+        // Woken when the advance can be granted, or a leader's member can run.
+        // The timeout only re-tests the same condition, so it cannot change a
+        // grant, which is a function of what the consoles publish; it keeps a
+        // missed wake from becoming a hang.
         k.cv.wait_for(lock, std::chrono::milliseconds(2));
+        if (leads)
+            g->leader_waiting = false;
         k.parked = false;
         k.wait_list = nullptr;
         k.wait_n = 0;
@@ -694,6 +795,11 @@ void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console&
 
 void LinkCoordinator::FrameStart(Wrapper* owner)
 {
+    FrameStartImpl(owner, true);
+}
+
+void LinkCoordinator::FrameStartImpl(Wrapper* owner, bool may_wait)
+{
     std::unique_lock<std::mutex> lock(m_mutex);
     Console* k = FindConsole(owner);
     if (!k)
@@ -701,7 +807,8 @@ void LinkCoordinator::FrameStart(Wrapper* owner)
     Domain& d = *k->d;
     // A saver waiting for every console to stand at an edge: wait at this one,
     // a while at most, since a peer of another span may need this console to run.
-    if (d.saving)
+    // Not on a leader's thread, which the saver needs running.
+    if (d.saving && may_wait)
         k->cv.wait_for(lock, std::chrono::milliseconds(250), [&] { return !d.saving || k->stopping; });
     if (k->stopping)
         return;
@@ -729,6 +836,335 @@ void LinkCoordinator::FrameEnd(Wrapper* owner)
     Wake(d, true);
     if (d.saving)
         d.edge_cv.notify_all();
+}
+
+// ── Co-scheduling ───────────────────────────────────────────────────────────
+
+void LinkCoordinator::SetCoschedEnabled(bool on)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_cosched = on;
+}
+
+LinkCoordinator::Console* LinkCoordinator::FindAnyConsole(Wrapper* owner)
+{
+    if (Console* k = FindConsole(owner))
+        return k;
+    for (auto& k : m_consoles)
+        if (k->owner == owner && (k->g || k->lead))
+            return k.get();
+    return nullptr;
+}
+
+/// Who should lead k's group, or null for none: the consoles cabled to k,
+/// directly or through others, that run their frames through RunFrame. The one
+/// whose frames are bound to its own thread leads; with none, the lowest bus
+/// index. Two bound consoles cannot share a thread, so they are not grouped.
+LinkCoordinator::Console* LinkCoordinator::DesiredLeader(Console& k)
+{
+    static const bool env = CoschedFromEnv();
+    if (!m_cosched || !env || k.stopping)
+        return nullptr;
+    std::vector<Console*> comp{&k};
+    for (size_t i = 0; i < comp.size(); ++i)
+        for (auto& p : m_ports)
+        {
+            if (p->k != comp[i])
+                continue;
+            for (Port* q : p->applied)
+                if (!q->k->stopping && std::find(comp.begin(), comp.end(), q->k) == comp.end())
+                    comp.push_back(q->k);
+        }
+    Console* bound = nullptr;
+    Console* lowest = nullptr;
+    unsigned offered = 0;
+    for (Console* c : comp)
+    {
+        if (!c->offered)
+            continue;
+        ++offered;
+        if (c->affinity == Affinity::Bound)
+        {
+            if (bound)
+                return nullptr;
+            bound = c;
+        }
+        if (!lowest || c->c < lowest->c)
+            lowest = c;
+    }
+    if (offered < 2)
+        return nullptr;
+    return bound ? bound : lowest;
+}
+
+/// The next console to run, lowest bus index first: a parked one whose
+/// advance can now be granted (or that is going), else one whose frame is
+/// asked for. After the leader's frame (`post`), a member starts at most one
+/// frame a step, so a member asking at once again cannot hold the leader.
+LinkCoordinator::Console* LinkCoordinator::PickLocked(Group& g, bool post)
+{
+    Domain& d = *g.d;
+    const bool released = link_bus_released(d.bus);
+    for (Console* m : g.members)
+    {
+        if (m->co_state == Console::CoState::Parked &&
+            (m->stopping || released || !m->wait_list ||
+             link_bus_grantable(d.bus, m->c, m->wait_list, m->wait_n)))
+            return m;
+        if (m->co_state == Console::CoState::Requested && !m->stopping && !g.dissolving && !d.saving &&
+            (!post || m->admitted != g.step))
+            return m;
+    }
+    return nullptr;
+}
+
+void LinkCoordinator::ResumeLocked(std::unique_lock<std::mutex>& lock, Group& g, Console& m)
+{
+    if (m.co_state == Console::CoState::Requested)
+    {
+        if (!m.co)
+            m.co = Co::Create(CoschedStack(COSCHED_STACK), &LinkCoordinator::CoEntry);
+        if (!m.co)
+        {
+            LogError("Link: no cothread for a co-scheduled console; it runs on its own thread.");
+            LeaveGroupLocked(m);
+            m.co_state = Console::CoState::Idle;
+            m.cv.notify_all();
+            return;
+        }
+        m.admitted = g.step;
+    }
+    m.co_state = Console::CoState::Running;
+    m.ret = Co::Current();
+    g.current = &m;
+    ++m_counters.co_switches;
+    t_co_entry = &m;
+    Wrapper* was = CurrentThreadWrapper();
+    lock.unlock();
+    SwitchThreadWrapper(m.owner);
+    Co::Switch(m.co);
+    SwitchThreadWrapper(was);
+    lock.lock();
+    g.current = nullptr;
+    if (m.co_state == Console::CoState::Done)
+        m.cv.notify_all();
+}
+
+/// Each member's cothread: its frames, one per resume from Requested.
+void LinkCoordinator::CoEntry()
+{
+    Console* k = static_cast<Console*>(t_co_entry);
+    for (;;)
+        Get().CoFrame(*k);
+}
+
+void LinkCoordinator::CoFrame(Console& k)
+{
+    Wrapper* owner = k.owner;
+    RunFn run = k.run;
+    void* user = k.user;
+    FrameStartImpl(owner, false);
+    run(user);
+    FrameEnd(owner);
+    Co::Handle ret;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        k.co_state = Console::CoState::Done;
+        ret = k.ret;
+    }
+    Co::Switch(ret);
+}
+
+/// A dissolving group's members that asked for a frame not yet started run
+/// it on their own threads.
+void LinkCoordinator::HandBackLocked(Group& g)
+{
+    if (!g.dissolving)
+        return;
+    for (size_t i = 0; i < g.members.size();)
+    {
+        Console* m = g.members[i];
+        if (m->co_state != Console::CoState::Requested)
+        {
+            ++i;
+            continue;
+        }
+        LeaveGroupLocked(*m);
+        m->co_state = Console::CoState::Idle;
+        m->cv.notify_all();
+    }
+}
+
+/// m leaves its group. Only at an edge: its cothread holds no frame.
+void LinkCoordinator::LeaveGroupLocked(Console& m)
+{
+    Group* g = m.g;
+    if (!g)
+        return;
+    g->members.erase(std::remove(g->members.begin(), g->members.end(), &m), g->members.end());
+    m.g = nullptr;
+    Co::Delete(m.co);
+    m.co = nullptr;
+}
+
+/// Once every member stands at an edge, the group is gone.
+bool LinkCoordinator::TryDissolveLocked(Group& g)
+{
+    for (Console* m : g.members)
+        if (m->co_state != Console::CoState::Idle && m->co_state != Console::CoState::Done)
+            return false;
+    while (!g.members.empty())
+        LeaveGroupLocked(*g.members.back());
+    Console* leader = g.leader;
+    leader->lead = nullptr;
+    Log("Link: console " + std::to_string(leader->c) + " stops leading a co-scheduled group.");
+    m_groups.erase(std::remove_if(m_groups.begin(), m_groups.end(),
+                                  [&g](const std::unique_ptr<Group>& e) { return e.get() == &g; }),
+                   m_groups.end());
+    return true;
+}
+
+void LinkCoordinator::LeadFrame(std::unique_lock<std::mutex>& lock, Console& k, RunFn run, void* user)
+{
+    Group& g = *k.lead;
+    ++g.step;
+    HandBackLocked(g);
+    lock.unlock();
+    // Its own frame on its own thread and stack. Where one of its advances
+    // cannot be granted, the members run (AdvanceLocked).
+    FrameStart(k.owner);
+    run(user);
+    FrameEnd(k.owner);
+    lock.lock();
+    // Then whatever of theirs can run, so a member's frame is not left waiting
+    // a whole frame of the leader's for want of a thread.
+    while (Console* m = PickLocked(g, true))
+        ResumeLocked(lock, g, *m);
+    if (g.dissolving)
+    {
+        HandBackLocked(g);
+        TryDissolveLocked(g);
+    }
+}
+
+void LinkCoordinator::RunFrame(Wrapper* owner, RunFn run, void* user, Affinity affinity)
+{
+    std::unique_lock<std::mutex> lock(m_mutex);
+    Console* k = FindAnyConsole(owner);
+    if (k)
+    {
+        k->affinity = affinity;
+        k->offered = true;
+        Console* want = DesiredLeader(*k);
+
+        if (k->lead)
+        {
+            if (want != k)
+                k->lead->dissolving = true;
+            LeadFrame(lock, *k, run, user);
+            return;
+        }
+
+        // A member stands at an edge here: it may leave, or join, now.
+        if (k->g && (want != k->g->leader || k->g->dissolving))
+            LeaveGroupLocked(*k);
+        if (!k->g && want == k)
+        {
+            m_groups.push_back(std::make_unique<Group>());
+            Group& g = *m_groups.back();
+            g.d = k->d;
+            g.leader = k;
+            g.tid = std::this_thread::get_id();
+            k->lead = &g;
+            if (!Co::Current())
+            {
+                m_groups.pop_back();
+                k->lead = nullptr;
+            }
+            else
+            {
+                ++m_counters.groups;
+                Log("Link: console " + std::to_string(k->c) + " leads a co-scheduled group.");
+                LeadFrame(lock, *k, run, user);
+                return;
+            }
+        }
+        if (!k->g && want && want != k && want->lead && !want->lead->dissolving && want->lead->d == k->d)
+        {
+            Group& g = *want->lead;
+            k->g = &g;
+            auto at = std::find_if(g.members.begin(), g.members.end(), [k](Console* m) { return m->c > k->c; });
+            g.members.insert(at, k);
+            Log("Link: console " + std::to_string(k->c) + " joins console " + std::to_string(want->c) +
+                "'s co-scheduled group.");
+        }
+
+        if (k->g)
+        {
+            k->run = run;
+            k->user = user;
+            k->co_state = Console::CoState::Requested;
+            Wake(*k->d, false);
+            for (;;)
+            {
+                k->cv.wait_for(lock, std::chrono::milliseconds(100));
+                if (k->co_state == Console::CoState::Done)
+                {
+                    k->co_state = Console::CoState::Idle;
+                    return;
+                }
+                if (k->co_state == Console::CoState::Requested && k->stopping)
+                {
+                    // Going, and not started: this frame is not run.
+                    k->co_state = Console::CoState::Idle;
+                    LeaveGroupLocked(*k);
+                    return;
+                }
+                if (k->co_state == Console::CoState::Idle)
+                    break;   // handed back: run it here
+            }
+        }
+    }
+    lock.unlock();
+    FrameStart(owner);
+    run(user);
+    FrameEnd(owner);
+}
+
+void LinkCoordinator::LeaveCosched(Wrapper* owner)
+{
+    std::unique_lock<std::mutex> lock(m_mutex);
+    for (auto& e : m_consoles)
+    {
+        Console& k = *e;
+        if (k.owner != owner)
+            continue;
+        if (k.g && k.co_state != Console::CoState::Running && k.co_state != Console::CoState::Parked)
+        {
+            k.co_state = Console::CoState::Idle;
+            LeaveGroupLocked(k);
+        }
+        if (Group* g = k.lead)
+        {
+            // Every member's frame in progress runs to its end here, on the
+            // thread it has been running on; any not started goes home.
+            g->dissolving = true;
+            for (;;)
+            {
+                HandBackLocked(*g);
+                if (TryDissolveLocked(*g))
+                    break;
+                if (Console* m = PickLocked(*g, false))
+                {
+                    ResumeLocked(lock, *g, *m);
+                    continue;
+                }
+                g->leader_waiting = true;
+                k.cv.wait_for(lock, std::chrono::milliseconds(2));
+                g->leader_waiting = false;
+            }
+        }
+    }
 }
 
 void LinkCoordinator::Renumbered(Wrapper* owner)

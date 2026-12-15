@@ -140,6 +140,10 @@ void Wrapper::EmulationThreadLoop()
                 orphan->Abandon(*this);
         }
 
+        // A machine leading co-scheduled frames runs each one it holds to its
+        // end, on this thread, before anything here is torn down.
+        LinkCoordinator::Get().LeaveCosched(this);
+
         // Every successful libretro lifecycle call has a matching teardown,
         // including failures before the frame loop begins.
         if (game_loaded)
@@ -798,9 +802,13 @@ void Wrapper::EmulationThreadLoop()
             m_camera_handler->DeliverPending();
 
             const auto run_began = std::chrono::steady_clock::now();
-            LinkCoordinator::Get().FrameStart(this);
-            m_core->retro_run();
-            LinkCoordinator::Get().FrameEnd(this);
+            // On a cable the frame may run on another machine's thread, among
+            // that machine's own: see LinkCoordinator::RunFrame. A machine whose
+            // core holds a render context stays on its own thread.
+            LinkCoordinator::Get().RunFrame(
+                this, [](void* user) { static_cast<Wrapper*>(user)->m_core->retro_run(); }, this,
+                m_video_handler->GetHwContextType() == RETRO_HW_CONTEXT_NONE
+                    ? LinkCoordinator::Affinity::Free : LinkCoordinator::Affinity::Bound);
             {
                 const uint64_t run_ns = static_cast<uint64_t>(
                     std::chrono::duration_cast<std::chrono::nanoseconds>(

@@ -190,6 +190,12 @@ env.Append(CPPPATH=["external/vulkan-headers/include/"])
 sources = Glob("src/*.cpp")
 # The link bus (RetroArch libretro-common link/link_bus.c, vendored).
 sources.append("src/link/link_bus.c")
+# Cothreads for co-scheduled linked consoles (src/CoThread.cpp): Windows fibers
+# on Windows, libco elsewhere. LIBCO_MP makes libco's active context per thread,
+# as each group's leader switches on a thread of its own.
+if not is_windows:
+    sources.append("external/libretro-common/libco/libco.c")
+    env.Append(CPPDEFINES=["LIBCO_MP"])
 if is_macos:
     sources.extend(Glob("src/*.mm"))
     sources.remove(File("src/VulkanContextStub.cpp"))

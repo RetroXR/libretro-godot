@@ -40,6 +40,7 @@ namespace Xenu
 {
 thread_local Wrapper* g_bench_current = nullptr;
 Wrapper* CurrentThreadWrapper() { return g_bench_current; }
+void SwitchThreadWrapper(Wrapper* w) { g_bench_current = w; }
 
 void Debug::Log_(const std::string&, const char*) {}
 void Debug::LogOK_(const std::string&, const char*) {}
