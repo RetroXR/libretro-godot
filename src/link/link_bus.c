@@ -21,6 +21,9 @@
  */
 
 #include <stdlib.h>
+#if defined(_MSC_VER) && defined(_M_X64)
+#include <intrin.h>
+#endif
 #include <string.h>
 
 #include "link_bus.h"
@@ -378,10 +381,36 @@ static void link_bus_mul(uint64_t a, uint64_t b, uint64_t *hi, uint64_t *lo)
    *hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
 }
 
-/* t * num / den, rounded down or, with up, up; saturates at LINK_BUS_TICK_MAX */
+/* t * num / den, rounded down or, with up, up; saturates at LINK_BUS_TICK_MAX.
+ * RetroXR: the hardware's 128-bit multiply and divide where the compiler has
+ * them, the same exact result as the bitwise long division kept below. That
+ * division ran on every tick conversion and was the costliest part of an
+ * advance on an ARM headset. */
 static uint64_t link_bus_scale(uint64_t t, uint64_t num, uint64_t den, bool up)
 {
-   uint64_t hi, lo, q = 0, r;
+   uint64_t q = 0, r;
+#if defined(__SIZEOF_INT128__)
+   unsigned __int128 p = (unsigned __int128)t * num;
+   if ((uint64_t)(p >> 64) >= den)
+      return LINK_BUS_TICK_MAX;
+   if (!(uint64_t)(p >> 64))
+   {
+      q = (uint64_t)p / den;
+      r = (uint64_t)p - q * den;
+   }
+   else
+   {
+      unsigned __int128 qq = p / den;
+      q = (uint64_t)qq;
+      r = (uint64_t)(p - qq * den);
+   }
+#elif defined(_MSC_VER) && defined(_M_X64)
+   uint64_t hi, lo = _umul128(t, num, &hi);
+   if (hi >= den)
+      return LINK_BUS_TICK_MAX;
+   q = _udiv128(hi, lo, den, &r);
+#else
+   uint64_t hi, lo;
    int i;
    link_bus_mul(t, num, &hi, &lo);
    if (hi >= den)
@@ -398,6 +427,7 @@ static uint64_t link_bus_scale(uint64_t t, uint64_t num, uint64_t den, bool up)
          q |= 1;
       }
    }
+#endif
    if (up && r && q < LINK_BUS_TICK_MAX)
       q++;
    return q > LINK_BUS_TICK_MAX ? LINK_BUS_TICK_MAX : q;
