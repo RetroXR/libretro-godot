@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -138,6 +139,7 @@ private:
     std::vector<std::pair<Wrapper*, std::shared_ptr<SinkClock>>> m_sink_clocks;
     uint64_t m_next_id = 1;
     uint64_t m_topology_epoch = 1;
+    std::atomic<uint64_t> m_epoch{0};   ///< moves on every Wake; a spinning advance watches it
     Counters m_counters;
 };
 }

@@ -2,6 +2,19 @@
 
 #include <algorithm>
 #include <chrono>
+#include <thread>
+
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+#include <intrin.h>
+#define XENU_CPU_RELAX() _mm_pause()
+#elif defined(__x86_64__) || defined(__i386__)
+#include <immintrin.h>
+#define XENU_CPU_RELAX() _mm_pause()
+#elif defined(__aarch64__)
+#define XENU_CPU_RELAX() __asm__ __volatile__("yield")
+#else
+#define XENU_CPU_RELAX() ((void)0)
+#endif
 #include <cstdlib>
 #include <deque>
 
@@ -25,6 +38,16 @@ bool MeasureWaits()
 
 /// Any value but NONE asks for wake flags.
 constexpr uint32_t ASK = RETRO_LINK_WAKE_MESSAGE;
+
+/// How long an advance that cannot be granted watches for a peer's publish
+/// before it sleeps. A peer usually answers within microseconds, and a sleep
+/// and wake cost more than that; with too few cores to spare, it sleeps at once.
+constexpr auto SPIN = std::chrono::microseconds(50);
+bool SpinAllowed()
+{
+    static const bool allowed = std::thread::hardware_concurrency() >= 4;
+    return allowed;
+}
 }
 
 struct LinkCoordinator::Domain
@@ -48,7 +71,8 @@ struct LinkCoordinator::Console
     bool in_frame = false;
     bool stopping = false;
     bool parked = false;
-    uint64_t parked_changes = 0;
+    retro_link_wait* const* wait_list = nullptr;   ///< the parked advance's entries
+    unsigned wait_n = 0;
     std::condition_variable cv;
 };
 
@@ -226,11 +250,17 @@ LinkCoordinator::Port* LinkCoordinator::Resolve(retro_link_port_t* handle)
 
 void LinkCoordinator::Wake(Domain& d, bool all)
 {
+    (void)all;
+    m_epoch.fetch_add(1, std::memory_order_release);
+    const bool released = link_bus_released(d.bus);
     for (Console* k : d.slots)
     {
         if (!k || !k->parked)
             continue;
-        if (all || link_bus_changes(d.bus, k->c) != k->parked_changes)
+        // Only a console whose advance can now be granted is woken: a console
+        // waiting on four peers is not woken once for each of them.
+        if (k->stopping || released || !k->wait_list ||
+            link_bus_grantable(d.bus, k->c, k->wait_list, k->wait_n))
         {
             ++m_counters.wakes;
             k->cv.notify_one();
@@ -547,9 +577,15 @@ void LinkCoordinator::AdvanceMulti(retro_link_wait* const* waits, unsigned count
 void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console& k,
                                     retro_link_wait* const* waits, unsigned count)
 {
-    std::vector<retro_link_wait> local;
-    std::vector<unsigned> from;
-    std::vector<Port*> ports;
+    // Kept per thread so an advance makes no allocation once warmed up.
+    thread_local std::vector<retro_link_wait> local;
+    thread_local std::vector<unsigned> from;
+    thread_local std::vector<Port*> ports;
+    thread_local std::vector<retro_link_wait*> list;
+    local.clear();
+    from.clear();
+    ports.clear();
+    list.clear();
     local.reserve(count);
     for (unsigned i = 0; i < count; ++i)
     {
@@ -568,7 +604,6 @@ void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console&
     }
     if (local.empty())
         return;
-    std::vector<retro_link_wait*> list;
     for (auto& w : local)
         list.push_back(&w);
     const unsigned n = static_cast<unsigned>(list.size());
@@ -583,16 +618,45 @@ void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console&
     const bool measure = MeasureWaits();
     while (!k.stopping && !link_bus_released(d.bus) && !link_bus_grantable(d.bus, k.c, list.data(), n))
     {
+        // Watch for a peer's publish a moment before sleeping. Nothing here may
+        // touch the bus or a port while the lock is released.
+        if (SpinAllowed())
+        {
+            const uint64_t seen = m_epoch.load(std::memory_order_acquire);
+            lock.unlock();
+            const auto until = std::chrono::steady_clock::now() + SPIN;
+            bool moved = false;
+            for (unsigned spins = 0;; ++spins)
+            {
+                if (m_epoch.load(std::memory_order_acquire) != seen)
+                {
+                    moved = true;
+                    break;
+                }
+                XENU_CPU_RELAX();
+                if ((spins & 63) == 63 && std::chrono::steady_clock::now() >= until)
+                    break;
+            }
+            lock.lock();
+            if (k.stopping)
+                break;
+            if (moved || m_epoch.load(std::memory_order_acquire) != seen)
+                continue;
+        }
         ++m_counters.advance_waits;
         for (Port* p : ports)
             ++p->cost.advance_waits;
         const auto parked_at = measure ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         k.parked = true;
-        k.parked_changes = link_bus_changes(d.bus, k.c);
-        // No timeout: the grant is a function of what the consoles publish,
-        // never of how long a wait took.
-        k.cv.wait(lock);
+        k.wait_list = list.data();
+        k.wait_n = n;
+        // Woken when the advance can be granted. The timeout only re-tests the
+        // same condition, so it cannot change a grant, which is a function of
+        // what the consoles publish; it keeps a missed wake from becoming a hang.
+        k.cv.wait_for(lock, std::chrono::milliseconds(2));
         k.parked = false;
+        k.wait_list = nullptr;
+        k.wait_n = 0;
         if (k.stopping)
             break;
         if (measure)
@@ -646,6 +710,7 @@ void LinkCoordinator::FrameStart(Wrapper* owner)
     else
         link_bus_frame_start(d.bus, k->c);
     k->in_frame = true;
+    Wake(d, true);
 }
 
 void LinkCoordinator::FrameEnd(Wrapper* owner)
