@@ -117,6 +117,13 @@ struct LinkCoordinator::Console
     void* user = nullptr;
     Affinity affinity = Affinity::Free;
     bool offered = false;    ///< its frames come through RunFrame
+    bool foreign_noted = false;
+    // Its standing advance was blocked, when last tested, by console test_by,
+    // whose buses then stood at test_changes: still blocked until they move.
+    bool test_valid = false;
+    unsigned test_by = 0;
+    uint64_t test_changes = 0;
+    uint64_t test_shape = 0;
     uint64_t admitted = 0;   ///< the leader's step its last frame started in
 };
 
@@ -306,8 +313,9 @@ LinkCoordinator::Port* LinkCoordinator::Resolve(retro_link_port_t* handle)
 
 void LinkCoordinator::Wake(Domain& d, bool all)
 {
-    (void)all;
     m_epoch.fetch_add(1, std::memory_order_release);
+    if (all)
+        ++m_shape_epoch;
     const bool released = link_bus_released(d.bus);
     for (Console* k : d.slots)
     {
@@ -680,7 +688,8 @@ void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console&
 
     const bool measure = MeasureWaits();
     const std::thread::id self = std::this_thread::get_id();
-    while (!k.stopping && !link_bus_released(d.bus) && !link_bus_grantable(d.bus, k.c, list.data(), n))
+    k.test_valid = false;   // a new publish: test it afresh
+    while (!k.stopping && !link_bus_released(d.bus) && BlockedLocked(k, list.data(), n))
     {
         // A co-scheduled member on its cothread hands the thread back to its
         // leader, which runs another console and resumes this one once the
@@ -709,7 +718,21 @@ void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console&
         {
             if (Console* m = PickLocked(*g, false))
             {
-                ResumeLocked(lock, *g, *m);
+                // Diagnostic: a leader's time in its members' frames counts as
+                // its wait, so its own cost is its frame less this.
+                const auto ran_at = measure ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+                // Every member that can run, then the leader's own test once:
+                // each test of a leader with four peers is the costly one.
+                do
+                    ResumeLocked(lock, *g, *m);
+                while (!k.stopping && (m = PickLocked(*g, false)) != nullptr);
+                if (measure && !k.stopping)
+                {
+                    const uint64_t ran = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now() - ran_at).count());
+                    for (Port* p : ports)
+                        p->cost.blocked_ns += ran;
+                }
                 continue;
             }
         }
@@ -739,6 +762,14 @@ void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console&
             if (moved || m_epoch.load(std::memory_order_acquire) != seen)
                 continue;
         }
+        // A grouped console parked off its group's thread: its members cannot
+        // run until the leader's thread comes back to them. Said once.
+        if (((k.lead && k.lead->tid != self) || (k.g && k.g->tid != self)) && !k.foreign_noted)
+        {
+            k.foreign_noted = true;
+            LogWarning("Link: console " + std::to_string(k.c) +
+                       " parks off its co-scheduled group's thread; its peers wait for that thread.");
+        }
         ++m_counters.advance_waits;
         for (Port* p : ports)
             ++p->cost.advance_waits;
@@ -753,8 +784,14 @@ void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console&
         // grant, which is a function of what the consoles publish; it keeps a
         // missed wake from becoming a hang.
         k.cv.wait_for(lock, std::chrono::milliseconds(2));
+        // A timed-out wait tests everything afresh, whatever moved.
+        k.test_valid = false;
         if (leads)
+        {
             g->leader_waiting = false;
+            for (Console* m : g->members)
+                m->test_valid = false;
+        }
         k.parked = false;
         k.wait_list = nullptr;
         k.wait_n = 0;
@@ -897,6 +934,29 @@ LinkCoordinator::Console* LinkCoordinator::DesiredLeader(Console& k)
     return bound ? bound : lowest;
 }
 
+/// Whether k's advance `waits` still cannot be granted. An advance that was
+/// blocked by a peer's bound stays blocked until that peer's buses move (a
+/// publish or a send there: link_bus_changes) or the bus changes shape (an
+/// attach, a frame edge, a drop: m_shape_epoch), as a bound is the least of
+/// the peers' and another peer moving cannot raise it. So it is tested again
+/// only then: with four peers that saves most of the tests.
+bool LinkCoordinator::BlockedLocked(Console& k, retro_link_wait* const* waits, unsigned n)
+{
+    link_bus_t* bus = k.d->bus;
+    if (k.test_valid && k.test_shape == m_shape_epoch && link_bus_changes(bus, k.test_by) == k.test_changes)
+        return true;
+    link_bus_blocker by{};
+    const bool blocked = link_bus_blocked_by(bus, k.c, waits, n, &by);
+    k.test_valid = blocked && by.peer_console < DOMAIN_CONSOLES;
+    if (k.test_valid)
+    {
+        k.test_by = by.peer_console;
+        k.test_changes = link_bus_changes(bus, by.peer_console);
+        k.test_shape = m_shape_epoch;
+    }
+    return blocked;
+}
+
 /// The next console to run, lowest bus index first: a parked one whose
 /// advance can now be granted (or that is going), else one whose frame is
 /// asked for. After the leader's frame (`post`), a member starts at most one
@@ -908,8 +968,7 @@ LinkCoordinator::Console* LinkCoordinator::PickLocked(Group& g, bool post)
     for (Console* m : g.members)
     {
         if (m->co_state == Console::CoState::Parked &&
-            (m->stopping || released || !m->wait_list ||
-             link_bus_grantable(d.bus, m->c, m->wait_list, m->wait_n)))
+            (m->stopping || released || !m->wait_list || !BlockedLocked(*m, m->wait_list, m->wait_n)))
             return m;
         if (m->co_state == Console::CoState::Requested && !m->stopping && !g.dissolving && !d.saving &&
             (!post || m->admitted != g.step))
@@ -1162,6 +1221,8 @@ void LinkCoordinator::LeaveCosched(Wrapper* owner)
                 g->leader_waiting = true;
                 k.cv.wait_for(lock, std::chrono::milliseconds(2));
                 g->leader_waiting = false;
+                for (Console* m : g->members)
+                    m->test_valid = false;
             }
         }
     }
