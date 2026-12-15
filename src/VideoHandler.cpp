@@ -117,7 +117,11 @@ void VideoHandler::RefreshCallback(const void* data, uint32_t width, uint32_t he
 #if defined(_WIN32) || defined(__ANDROID__) || defined(__linux__) || defined(__APPLE__)
     if (data == RETRO_HW_FRAME_BUFFER_VALID)
     {
-        pixel_data.resize((int64_t)width * height * 4);
+        // Vulkan sizes the buffer itself, and only when it maps a copy: a frame
+        // copied into the shared ring needs none, and zeroing a whole frame's
+        // worth here every refresh cost the emulation thread for nothing.
+        if (!instance->m_video_handler->m_vulkan_ctx)
+            pixel_data.resize((int64_t)width * height * 4);
 
         // Every hardware path below copies THIS frame and returns the one
         // before it (ReadbackMode.hpp), so the size to upload is the returned
