@@ -876,34 +876,10 @@ bool EnvironmentHandler::AttachUnitImage(const std::string& unit, const std::str
     // drives, the image the machine booted) is selected there. Replacing it again
     // would make VICE drop the slot as a duplicate of itself.
     int64_t found = FindDiskSlot(path);
+    if (select_first)
+        return AttachDriveImage(unit, path, found);
     if (found < 0)
     {
-        if (select_first)
-        {
-            uint32_t target = known ? it->second : count;
-            if (!known)
-            {
-                // A new slot: the core appends it, and it is selected before anything is replaced.
-                const retro_add_image_index_t add = m_disk_control_ext_callback.add_image_index
-                    ? m_disk_control_ext_callback.add_image_index
-                    : m_disk_control_callback.add_image_index;
-                if (!add || !add())
-                {
-                    LogWarning("Disk control: the core added no image slot for " + unit);
-                    return false;
-                }
-                target = GetDiskImageCount() - 1;
-            }
-            // No tray normalising here: closing a list that is "open" on another slot would put that slot's
-            // (taken out) medium back. The core's eject state is per slot for a core that selects like this.
-            if (!SetDiskImageIndex(target) || !ReplaceDiskImage(target, path))
-                return false;
-            m_unit_images[unit] = target;
-            SetDiskEjected(true);
-            const bool ok = SetDiskEjected(false);
-            LogOK("Disk control: " + unit + " holds " + path + " (image " + std::to_string(target) + ", slot selected first)");
-            return ok;
-        }
         // Only the last slot is replaced: VICE frees a slot's path before a dupe check
         // that reads every slot but the last, so replacing an earlier one reads a null
         // path and crashes. An earlier slot of this unit's is left; a new one is added.
@@ -931,6 +907,81 @@ bool EnvironmentHandler::AttachUnitImage(const std::string& unit, const std::str
     SetDiskEjected(true);
     const bool ok = SetDiskEjected(false);
     LogOK("Disk control: " + unit + " holds " + path + " (image " + std::to_string(index) + ")");
+    return ok;
+}
+
+bool EnvironmentHandler::AttachDriveImage(const std::string& unit, const std::string& path, int64_t found)
+{
+    const uint32_t count = GetDiskImageCount();
+    auto it = m_unit_images.find(unit);
+    const bool known = it != m_unit_images.end() && it->second < count;
+    // A slot that already holds the medium is taken only if it is this unit's or no unit's (the image the
+    // machine booted). Another drive's slot stays that drive's: sharing one, taking either out takes out both.
+    if (found >= 0 && !(known && it->second == uint32_t(found)))
+    {
+        for (const auto& [other, slot] : m_unit_images)
+        {
+            if (other != unit && slot == uint32_t(found))
+            {
+                found = -1;
+                break;
+            }
+        }
+    }
+    const bool replace = found < 0;
+    uint32_t target = replace ? (known ? it->second : count) : uint32_t(found);
+    if (replace && !known)
+    {
+        // A new slot: the core appends it, and it is selected before anything is replaced.
+        const retro_add_image_index_t add = m_disk_control_ext_callback.add_image_index
+            ? m_disk_control_ext_callback.add_image_index
+            : m_disk_control_callback.add_image_index;
+        if (!add || !add())
+        {
+            LogWarning("Disk control: the core added no image slot for " + unit);
+            return false;
+        }
+        // Only a single slot appended at the end is surely this unit's. One folded into or reordered among
+        // the others could be another drive's, and replacing it would take that drive's medium out.
+        const uint32_t now = GetDiskImageCount();
+        if (now != count + 1)
+        {
+            LogWarning("Disk control: the core went from " + std::to_string(count) + " to " + std::to_string(now) +
+                       " image slots adding one for " + unit);
+            return false;
+        }
+        target = count;
+    }
+    // Recorded before the select and replace: a slot they fail on is this unit's to reuse next time, not an
+    // empty one left behind with another appended after it.
+    m_unit_images[unit] = target;
+
+    // The tray is left as it is when the core allows: opening it while another drive's slot is current would
+    // take that drive's medium out (a core that keeps eject state per slot, DOSBox Pure). A core that keeps
+    // the libretro contract (select and replace only with the tray open) refuses with it closed: open it then
+    // and try again, as RetroArch does, and close it again if the attach still fails.
+    bool opened = false;
+    const auto open_tray = [&]() {
+        if (opened || GetDiskEjected() || !SetDiskEjected(true))
+            return false;
+        opened = true;
+        return true;
+    };
+    bool ok = SetDiskImageIndex(target) || (open_tray() && SetDiskImageIndex(target));
+    if (ok && replace)
+        ok = ReplaceDiskImage(target, path) || (open_tray() && ReplaceDiskImage(target, path));
+    if (!ok)
+    {
+        if (opened)
+            SetDiskEjected(false);
+        return false;
+    }
+    // Open (unless it already is) and close on this unit's own slot: its previous medium comes out and the
+    // new one goes in.
+    if (!GetDiskEjected())
+        SetDiskEjected(true);
+    ok = SetDiskEjected(false);
+    LogOK("Disk control: " + unit + " holds " + path + " (image " + std::to_string(target) + ", slot selected first)");
     return ok;
 }
 

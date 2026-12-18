@@ -54,6 +54,8 @@ public:
     // replaced (replace_image_index) would otherwise take out the drive of whichever unit
     // was attached last: attaching a floppy unmounted the CD beside it.
     bool AttachUnitImage(const std::string& unit, const std::string& path, bool select_first = false);
+    // AttachUnitImage's select_first path; `found` is the slot FindDiskSlot gave for `path`.
+    bool AttachDriveImage(const std::string& unit, const std::string& path, int64_t found);
     // The slot holding `path`, by what the frontend put there or the core reports
     // (VICE keeps a .nib as the .g64 it converts it to); -1 for none.
     int64_t FindDiskSlot(const std::string& path) const;
