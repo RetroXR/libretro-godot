@@ -72,6 +72,8 @@ public:
     /// The emulation thread is leaving its frame loop: before retro_unload_game.
     /// A leader first runs every frame it holds to its end.
     void LeaveCosched(Wrapper* owner);
+    /// Whose thread `owner`'s frames run on: its group's leader, itself if it leads, null alone.
+    Wrapper* LeaderOf(Wrapper* owner);
 
     /// The machine is going: its ports leave at once, a parked advance
     /// returns, and its later calls answer as for a port not attached.

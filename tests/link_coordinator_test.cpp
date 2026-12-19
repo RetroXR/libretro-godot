@@ -860,8 +860,198 @@ static void TestPowerOnPeerNeverAttaches()
     LinkCoordinator::Get().DropOwner(b.w);
 }
 
+/// Attaches as the real cores do: a GameCube lead joins two ports and no more,
+/// so a cable left over from a machine that is gone keeps the next one off.
+static retro_link_port_t* AttachLimited(Wrapper* w, unsigned port, const char* protocol)
+{
+    retro_link_port_info joy[4];
+    const retro_link_port_info* list[5] = {};
+    unsigned n = 0;
+    for (unsigned i = 0; i < 4; ++i)
+    {
+        joy[i] = retro_link_port_info{};
+        joy[i].port = i;
+        joy[i].protocol_id = "gba-joy";
+        joy[i].clock_rate = HZ;
+        joy[i].max_ports = 2;
+        list[n++] = &joy[i];
+    }
+    Xenu::g_test_current = w;
+    retro_link_interface iface{};
+    iface.interface_version = RETRO_LINK_INTERFACE_VERSION;
+    iface.ports = list;
+    if (!LinkCoordinator::Get().Environment(w, &iface))
+        return nullptr;
+    return iface.attach(port, protocol, HZ);
+}
+
+/// The room's calls for four GBAs on a GameCube, machines switched off and on:
+/// a power change pulls each of its cables and puts it back (GcGbaCable), before
+/// the core attaches on its own thread.
+struct Room
+{
+    static constexpr unsigned GBAS = 4;
+    static constexpr unsigned JOY = 1;   // a GBA's port for a GameCube lead
+    Wrapper* w[GBAS + 1];
+    std::unique_ptr<CoMachine> m[GBAS + 1];
+    std::thread t[GBAS + 1];
+
+    Room()
+    {
+        for (auto& e : w)
+            e = Fake();
+    }
+    void Recable(unsigned i)
+    {
+        auto& c = LinkCoordinator::Get();
+        for (unsigned g = 1; g <= GBAS; ++g)
+            if (i == 0 || i == g)
+            {
+                c.Disconnect(w[0], g - 1);
+                c.Disconnect(w[g], JOY);
+                c.Connect(w[0], g - 1, w[g], JOY);
+            }
+    }
+    void On(unsigned i)
+    {
+        m[i] = std::make_unique<CoMachine>();
+        CoMachine& e = *m[i];
+        e.w = w[i];
+        e.frames = 1 << 30;
+        e.affinity = i == 0 ? LinkCoordinator::Affinity::Bound : LinkCoordinator::Affinity::Free;
+        Recable(i);
+        t[i] = std::thread([&e, i] {
+            if (i == 0)
+                for (unsigned g = 0; g < GBAS; ++g)
+                    e.hs.push_back(AttachLimited(e.w, g, "gba-joy"));
+            else
+            {
+                e.hs.push_back(AttachLimited(e.w, JOY, "gba-joy"));
+            }
+            e.Loop();
+            LinkCoordinator::Get().DropOwner(e.w);   // retro_unload_game
+        });
+    }
+    void Off(unsigned i, bool recable_first)
+    {
+        m[i]->stop = true;
+        LinkCoordinator::Get().DropOwner(w[i]);
+        if (recable_first)
+            Recable(i);   // the room moves before the thread has left
+        t[i].join();
+        if (!recable_first)
+            Recable(i);
+    }
+    /// Every GBA's frames come to run on the GameCube's thread.
+    bool Grouped(int ms)
+    {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        while (std::chrono::steady_clock::now() < until)
+        {
+            unsigned in = 0;
+            for (unsigned g = 1; g <= GBAS; ++g)
+                in += LinkCoordinator::Get().LeaderOf(w[g]) == w[0];
+            if (in == GBAS)
+                return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        for (unsigned g = 1; g <= GBAS; ++g)
+        {
+            unsigned a = 0, b = 0;
+            LinkCoordinator::Get().PeersFor(w[0], g - 1, &a);
+            LinkCoordinator::Get().PeersFor(w[g], JOY, &b);
+            std::printf("      GBA %u: %s, frame %d, %u and %u peers\n", g,
+                        LinkCoordinator::Get().LeaderOf(w[g]) == w[0] ? "grouped" : "ALONE", m[g]->frame, a, b);
+        }
+        return false;
+    }
+};
+
+/// Two GBAs come back on each other's console index: each is cabled to its own
+/// GameCube port, and none to the other's.
+static void TestSlotsSwapped()
+{
+    std::printf("T0 two machines switched off come back on each other's index\n");
+    auto& c = LinkCoordinator::Get();
+    Wrapper* hub = Fake();
+    Wrapper* a = Fake();
+    Wrapper* b = Fake();
+    for (unsigned p = 0; p < 2; ++p)
+        AttachLimited(hub, p, "gba-joy");
+    for (Wrapper* w : {a, b})
+        AttachLimited(w, 1, "gba-joy");
+    c.Connect(hub, 0, a, 1);
+    c.Connect(hub, 1, b, 1);
+    const auto edges = [&](std::vector<Wrapper*> ws) {
+        for (int f = 0; f < 3; ++f)
+            for (Wrapper* w : ws)
+            {
+                c.FrameStart(w);
+                c.FrameEnd(w);
+            }
+    };
+    const auto cabled = [&](Wrapper* w, unsigned hub_port) {
+        unsigned x = 0, y = 0;
+        c.PeersFor(w, 1, &x);
+        c.PeersFor(hub, hub_port, &y);
+        return x == 2 && y == 2;
+    };
+    edges({hub, a, b});
+    Check(cabled(a, 0) && cabled(b, 1), "cabled at first");
+    c.DropOwner(a);
+    c.DropOwner(b);
+    edges({hub});
+    AttachLimited(b, 1, "gba-joy");   // the lowest index free, which was a's
+    c.Connect(hub, 1, b, 1);
+    edges({hub, b});
+    unsigned n = 0;
+    c.PeersFor(hub, 0, &n);
+    Check(cabled(b, 1), "the first one back is on its own GameCube port");
+    Check(n < 2, "and not on the other's");
+    AttachLimited(a, 1, "gba-joy");
+    c.Connect(hub, 0, a, 1);
+    edges({hub, a, b});
+    Check(cabled(a, 0) && cabled(b, 1), "both are back on their own ports");
+    for (Wrapper* w : {hub, a, b})
+        c.DropOwner(w);
+}
+
+static void TestPowerCycledRoom()
+{
+    std::printf("T16 four GBAs on a GameCube, switched off and on, all share its thread again\n");
+    Watchdog dog("a power-cycled room", 120);
+    for (bool recable_first : {false, true})
+    {
+        Room r;
+        for (unsigned g = 1; g <= 4; ++g)
+            r.On(g);
+        r.On(0);
+        Check(r.Grouped(5000), "GBAs first, then the GameCube");
+        for (unsigned g = 1; g <= 4; ++g)
+            r.Off(g, recable_first);
+        for (unsigned g = 1; g <= 4; ++g)
+            r.On(g);
+        Check(r.Grouped(5000), "GBAs switched off and on under a running GameCube");
+        r.Off(0, recable_first);
+        r.On(0);
+        Check(r.Grouped(5000), "the GameCube switched off and on");
+        for (unsigned i : {2u, 3u, 1u, 4u, 0u})
+            r.Off(i, recable_first);
+        r.On(0);
+        for (unsigned g = 1; g <= 4; ++g)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            r.On(g);
+        }
+        Check(r.Grouped(5000), "the GameCube first, then each GBA");
+        for (unsigned i = 0; i <= 4; ++i)
+            r.Off(i, recable_first);
+    }
+}
+
 int main()
 {
+    TestSlotsSwapped();   // first: on a bus no other test has used
     TestHandshake();
     TestPair();
     TestSeating();
@@ -877,6 +1067,7 @@ int main()
     TestCoschedTwoBound();
     TestPowerOnBarrier();
     TestPowerOnPeerNeverAttaches();
+    TestPowerCycledRoom();
     if (g_failures)
     {
         std::printf("%d FAILED\n", g_failures);

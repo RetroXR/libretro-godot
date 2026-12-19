@@ -73,6 +73,9 @@ struct LinkCoordinator::Domain
     link_bus_t* bus = nullptr;
     Console* slots[DOMAIN_CONSOLES] = {};
     bool used[DOMAIN_CONSOLES] = {};
+    /// Ports (console index, port) of machines that are gone, whose cables
+    /// link_bus still holds: pulled in Reconcile once it lets them go.
+    std::vector<std::pair<unsigned, unsigned>> leftover;
     bool saving = false;
     std::condition_variable edge_cv;   ///< a saver waiting for every console to stand at an edge
 };
@@ -152,6 +155,7 @@ struct LinkCoordinator::Port
     int seat = -1;
     uint64_t sent = 0;
     uint64_t delivered = 0;
+    bool refused = false;              ///< its cable was refused, and that was logged
     Cost cost;
     std::vector<Port*> applied;        ///< cables link_bus holds for it
 };
@@ -391,6 +395,24 @@ void LinkCoordinator::Reconcile(Domain& d)
                 return true;
         return false;
     };
+    // First the cables of machines that are gone. link_bus keeps a port's cables
+    // after its console leaves, and the index goes to the next machine switched
+    // on: left there, they cable that machine to the last one's peer, and fill
+    // a port that joins two (a GameCube lead) so its own cable is refused.
+    for (size_t i = 0; i < d.leftover.size();)
+    {
+        if (link_bus_uncable(d.bus, d.leftover[i].first, d.leftover[i].second))
+        {
+            d.leftover.erase(d.leftover.begin() + static_cast<std::ptrdiff_t>(i));
+            changed = true;
+        }
+        else
+            ++i;
+    }
+    const auto held_over = [&d](const Port* p)
+    {
+        return std::find(d.leftover.begin(), d.leftover.end(), std::make_pair(p->k->c, p->port)) != d.leftover.end();
+    };
     for (auto& p : m_ports)
     {
         if (p->k->d != &d || p->k->stopping || !p->bp || p->applied.empty())
@@ -413,8 +435,18 @@ void LinkCoordinator::Reconcile(Domain& d)
             continue;
         if (std::find(a->applied.begin(), a->applied.end(), b) != a->applied.end())
             continue;
+        if (held_over(a) || held_over(b))
+            continue;   // tried again at the next edge, once the old cable is off
         if (!link_bus_cable(d.bus, a->k->c, a->port, b->k->c, b->port))
+        {
+            if (!b->refused)
+                LogWarning("Link: the bus refuses the cable from console " + std::to_string(a->k->c) + " port " +
+                           std::to_string(a->port) + " to console " + std::to_string(b->k->c) + " port " +
+                           std::to_string(b->port) + "; it is tried again at each edge.");
+            b->refused = true;
             continue;
+        }
+        b->refused = false;
         a->applied.push_back(b);
         b->applied.push_back(a);
         changed = true;
@@ -1130,6 +1162,7 @@ bool LinkCoordinator::HeldAtPowerOn(Console& k)
     // Places whatever stands at an edge with its ports attached: consoles that
     // all attached before any frame would otherwise wait for one another.
     link_bus_step_end(k.d->bus);
+    Reconcile(*k.d);   // a machine held runs no frame whose edge would do it
     for (auto& p : m_ports)
         if (p->bp && p->k->d == k.d && !p->k->in_frame)
             p->placed = true;
@@ -1261,6 +1294,13 @@ bool LinkCoordinator::RunFrame(Wrapper* owner, RunFn run, void* user, Affinity a
     return true;
 }
 
+Wrapper* LinkCoordinator::LeaderOf(Wrapper* owner)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const Console* k = FindConsole(owner);
+    return !k ? nullptr : k->lead ? owner : k->g ? k->g->leader->owner : nullptr;
+}
+
 void LinkCoordinator::LeaveCosched(Wrapper* owner)
 {
     std::unique_lock<std::mutex> lock(m_mutex);
@@ -1348,6 +1388,10 @@ void LinkCoordinator::ForgetLocked(Console& k)
     k.cv.notify_all();
     d.slots[k.c] = nullptr;
 
+    for (auto& p : m_ports)
+        if (p->k == &k && !p->applied.empty() &&
+            std::find(d.leftover.begin(), d.leftover.end(), std::make_pair(k.c, p->port)) == d.leftover.end())
+            d.leftover.emplace_back(k.c, p->port);
     for (auto& p : m_ports)
         for (auto& q : m_ports)
             if (q->k == &k)
