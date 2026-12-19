@@ -196,6 +196,9 @@ sources.append("src/link/link_bus.c")
 if not is_windows:
     sources.append("external/libretro-common/libco/libco.c")
     env.Append(CPPDEFINES=["LIBCO_MP"])
+    # macOS has no memalign, which libco's aarch64.c calls unless told of this.
+    if is_macos:
+        env.Append(CPPDEFINES=[("HAVE_POSIX_MEMALIGN", 1)])
 if is_macos:
     sources.extend(Glob("src/*.mm"))
     sources.remove(File("src/VulkanContextStub.cpp"))
