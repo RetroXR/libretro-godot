@@ -594,15 +594,13 @@ void Wrapper::RefreshCoreDebug()
         d.hw_minor = m_video_handler->GetHwVersionMinor();
         d.shared_context = m_video_handler->GetSharedContextGranted();
     }
-    if (m_core->retro_get_system_av_info)
-    {
-        retro_system_av_info av = {};
-        m_core->retro_get_system_av_info(&av);
-        d.max_width = av.geometry.max_width;
-        d.max_height = av.geometry.max_height;
-        d.av_fps = av.timing.fps;
-        d.av_sample_rate = av.timing.sample_rate;
-    }
+    // What the core declared, not a fresh retro_get_system_av_info: a core may do more there
+    // than answer (atari800 reads its options again and forgets which keys are down, so SHIFT
+    // held across a refresh came out inverted from then on).
+    d.max_width = m_system_av_info.geometry.max_width;
+    d.max_height = m_system_av_info.geometry.max_height;
+    d.av_fps = m_system_av_info.timing.fps;
+    d.av_sample_rate = m_system_av_info.timing.sample_rate;
     if (m_core->retro_get_system_info)
     {
         retro_system_info info = {};
