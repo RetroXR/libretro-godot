@@ -379,9 +379,9 @@ void OptionsHandler::SerializeToFile()
     }
     const std::filesystem::path file_path = Xenu::PathFromUtf8(resolved_path);
     
-    if (!std::filesystem::is_regular_file(file_path))
+    if (!Xenu::IsRegularFile(file_path))
     {
-        if (!std::filesystem::is_directory(file_path.parent_path()))
+        if (!Xenu::IsDirectory(file_path.parent_path()))
         {
             std::error_code ec;
             std::filesystem::create_directories(file_path.parent_path(), ec);
@@ -419,7 +419,7 @@ void OptionsHandler::DeserializeFromFile()
     }
     const std::filesystem::path file_path = Xenu::PathFromUtf8(resolved_path);
 
-    if (!std::filesystem::is_regular_file(file_path))
+    if (!Xenu::IsRegularFile(file_path))
     {
         Log("Options: no file at " + Xenu::PathToUtf8(file_path) + ", core defaults in force");
         if (m_create_persistence_if_missing)

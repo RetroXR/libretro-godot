@@ -863,7 +863,7 @@ bool Libretro::CoreHasExport(const String& root_directory, const String& core_na
 {
     const std::string core_path = Wrapper::ResolveCorePath(
         std::string(root_directory.utf8().get_data()), std::string(core_name.utf8().get_data()));
-    if (!std::filesystem::is_regular_file(Xenu::PathFromUtf8(core_path)))
+    if (!Xenu::IsRegularFile(Xenu::PathFromUtf8(core_path)))
         return false;
     void* handle = Xenu::DynLib_Open(core_path.c_str());
     if (!handle)

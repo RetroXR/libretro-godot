@@ -274,7 +274,15 @@ void Wrapper::EmulationThreadLoop()
                 continue;
             }
 
-            if (!std::filesystem::is_regular_file(Xenu::PathFromUtf8(path)))
+            std::string why;
+            const Xenu::FileState state = Xenu::CheckReadableFile(Xenu::PathFromUtf8(path), &why);
+            if (state == Xenu::FileState::Unreadable)
+            {
+                LogError("Subsystem file cannot be read (rom " + std::to_string(i) + ", " + rom.desc + ", " + why + "): " + path);
+                NotifyContentLoadFailed("One of the files for this system is there but cannot be read.");
+                return;
+            }
+            if (state == Xenu::FileState::Missing)
             {
                 LogError("Subsystem file not found (rom " + std::to_string(i) + ", " + rom.desc + "): " + path);
                 NotifyContentLoadFailed("One of the files for this system is missing.");
@@ -377,7 +385,15 @@ void Wrapper::EmulationThreadLoop()
     }
     else
     {
-        if (!std::filesystem::is_regular_file(Xenu::PathFromUtf8(m_game_path)))
+        std::string why;
+        const Xenu::FileState state = Xenu::CheckReadableFile(Xenu::PathFromUtf8(m_game_path), &why);
+        if (state == Xenu::FileState::Unreadable)
+        {
+            LogError("Game cannot be read (" + why + "): " + m_game_path);
+            NotifyContentLoadFailed("RetroXR is not allowed to read the game file.");
+            return;
+        }
+        if (state == Xenu::FileState::Missing)
         {
             LogError("Game not found: " + m_game_path);
             NotifyContentLoadFailed("The game file is missing.");

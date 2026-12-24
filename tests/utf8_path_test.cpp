@@ -12,6 +12,11 @@
 #include <string>
 #include <system_error>
 
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 #include "Utf8Path.hpp"
 
 using Xenu::PathFromUtf8;
@@ -63,6 +68,60 @@ int main()
     // some other file. If this ever passes the test above proves nothing.
     Check(!std::filesystem::is_regular_file(std::filesystem::path(file_utf8), ec),
         "(control) the narrow conversion does not find it, which was the bug");
+#endif
+
+    // A path that cannot be LOOKED AT is not a missing one, and must never throw:
+    // is_regular_file(path) did, on the emulation thread, and took the app with it.
+    {
+        using Xenu::ClassifyFile;
+        using Xenu::FileState;
+        using std::filesystem::file_status;
+        using std::filesystem::file_type;
+        const std::error_code none;
+        const std::error_code denied = std::make_error_code(std::errc::permission_denied);
+        const std::error_code absent = std::make_error_code(std::errc::no_such_file_or_directory);
+        Check(ClassifyFile(file_status(file_type::regular), none) == FileState::Present, "a file is present");
+        Check(ClassifyFile(file_status(file_type::not_found), absent) == FileState::Missing, "no file is missing");
+        Check(ClassifyFile(file_status(file_type::not_found), none) == FileState::Missing, "no file, no error: missing");
+        Check(ClassifyFile(file_status(file_type::directory), none) == FileState::Missing, "a folder is not a file");
+        Check(ClassifyFile(file_status(file_type::none), denied) == FileState::Unreadable, "a refused look is unreadable");
+        Check(ClassifyFile(file_status(file_type::unknown), none) == FileState::Unreadable, "refused attributes are unreadable");
+
+        std::string why;
+        Check(Xenu::CheckFile(PathFromUtf8(file_utf8), &why) == FileState::Present && why.empty(), "a real file is present");
+        Check(Xenu::CheckReadableFile(PathFromUtf8(file_utf8)) == FileState::Present, "and can be read");
+        Check(Xenu::CheckReadableFile(dir / "nothing.nes") == FileState::Missing, "no file is missing, not unreadable");
+        Check(Xenu::CheckFile(dir / "nothing.nes") == FileState::Missing, "a name with no file is missing");
+        Check(!Xenu::MayHoldFile(dir / "nothing.srm"), "a save that is not there is a fresh save");
+        Check(Xenu::IsDirectory(dir) && !Xenu::IsRegularFile(dir), "a real folder is a folder");
+    }
+#ifndef _WIN32
+    if (geteuid() == 0)
+        std::printf("  SKIP  the shut folder: root may enter any\n");
+    else
+    {
+        const std::filesystem::path shut = dir / "shut";
+        std::filesystem::create_directories(shut, ec);
+        std::ofstream(shut / "game.nes") << "rom";
+        chmod(shut.c_str(), 0);
+        bool threw = false;
+        try { (void)std::filesystem::is_regular_file(shut / "game.nes"); }
+        catch (const std::filesystem::filesystem_error&) { threw = true; }
+        Check(threw, "(control) the plain call throws on a file in a shut folder, which was the crash");
+        std::string why;
+        Check(Xenu::CheckFile(shut / "game.nes", &why) == Xenu::FileState::Unreadable && !why.empty(),
+            "a file in a shut folder is unreadable, with a reason");
+        Check(Xenu::MayHoldFile(shut / "game.srm"), "a save in a shut folder is never taken for a fresh one");
+        Check(!Xenu::IsRegularFile(shut / "game.nes") && !Xenu::IsDirectory(shut / "sub"), "and nothing throws");
+        chmod(shut.c_str(), 0700);
+
+        // Seen but not openable: the plain look says it is there.
+        chmod((shut / "game.nes").c_str(), 0);
+        why.clear();
+        Check(Xenu::CheckFile(shut / "game.nes") == Xenu::FileState::Present, "(control) a file that is only refused can be seen");
+        Check(Xenu::CheckReadableFile(shut / "game.nes", &why) == Xenu::FileState::Unreadable && !why.empty(),
+            "a file that cannot be opened is unreadable, with a reason");
+    }
 #endif
 
     std::filesystem::remove_all(dir, ec);

@@ -290,7 +290,7 @@ private:
             std::memcpy(window, r.b.data.data(), n);
             Note(0, Name(r) + ": applied " + std::to_string(n) + " injected bytes" + how);
         }
-        else if (std::filesystem::is_regular_file(Xenu::PathFromUtf8(r.b.path)))
+        else if (Xenu::MayHoldFile(Xenu::PathFromUtf8(r.b.path)))
         {
             std::ifstream file(Xenu::PathFromUtf8(r.b.path), std::ios::binary | std::ios::ate);
             std::vector<uint8_t> bytes;

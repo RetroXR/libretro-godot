@@ -116,7 +116,7 @@ bool PeekEnvironment(unsigned cmd, void* data)
 
 bool PeekCoreOptions(const std::string& core_path, const PeekDirectories& directories, OptionsHandler& out)
 {
-    if (!std::filesystem::is_regular_file(Xenu::PathFromUtf8(core_path)))
+    if (!Xenu::IsRegularFile(Xenu::PathFromUtf8(core_path)))
     {
         LogError("PeekCoreOptions: core not found: " + core_path);
         return false;

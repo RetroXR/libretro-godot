@@ -65,9 +65,13 @@ bool Core::Load(CallbackTrampolines* trampolines)
         return false;
     }
 
-    if (!std::filesystem::is_regular_file(Xenu::PathFromUtf8(m_path)))
+    std::string why;
+    const Xenu::FileState core_state = Xenu::CheckFile(Xenu::PathFromUtf8(m_path), &why);
+    if (core_state != Xenu::FileState::Present)
     {
-        LogError("Core not found: " + m_path);
+        LogError(core_state == Xenu::FileState::Unreadable
+                     ? "Core cannot be read (" + why + "): " + m_path
+                     : "Core not found: " + m_path);
         return false;
     }
 
@@ -109,9 +113,12 @@ bool Core::Load(CallbackTrampolines* trampolines)
     std::unique_lock<std::mutex> temp_copy_lock(s_temp_copy_mutex);
 
     std::error_code sweep_ec;
-    for (const auto& entry : std::filesystem::directory_iterator(temp_dir, sweep_ec))
+    // Stepped by hand: a range-for's ++ throws where increment() reports.
+    for (std::filesystem::directory_iterator it(temp_dir, sweep_ec), end; !sweep_ec && it != end; it.increment(sweep_ec))
     {
-        if (!entry.is_regular_file() || entry.path().extension() != Xenu::PathFromUtf8(extension))
+        const std::filesystem::directory_entry& entry = *it;
+        std::error_code type_ec;
+        if (!entry.is_regular_file(type_ec) || entry.path().extension() != Xenu::PathFromUtf8(extension))
             continue;
         std::error_code rm_ec;
         std::filesystem::remove(entry.path(), rm_ec);

@@ -431,7 +431,7 @@ bool EnvironmentHandler::GetSystemDirectory(const char** directory)
         return false;
     }
 
-    if (!std::filesystem::is_directory(Xenu::PathFromUtf8(m_system_directory)))
+    if (!Xenu::IsDirectory(Xenu::PathFromUtf8(m_system_directory)))
     {
         std::error_code ec;
         std::filesystem::create_directories(Xenu::PathFromUtf8(m_system_directory), ec);
@@ -459,7 +459,7 @@ bool EnvironmentHandler::GetSaveDirectory(const char** directory)
         return false;
     }
 
-    if (!std::filesystem::is_directory(Xenu::PathFromUtf8(m_save_directory)))
+    if (!Xenu::IsDirectory(Xenu::PathFromUtf8(m_save_directory)))
     {
         std::error_code ec;
         std::filesystem::create_directories(Xenu::PathFromUtf8(m_save_directory), ec);
@@ -487,7 +487,7 @@ bool EnvironmentHandler::GetCoreAssetsDirectory(const char** directory)
         return false;
     }
 
-    if (!std::filesystem::is_directory(Xenu::PathFromUtf8(m_core_assets_directory)))
+    if (!Xenu::IsDirectory(Xenu::PathFromUtf8(m_core_assets_directory)))
     {
         std::error_code ec;
         std::filesystem::create_directories(Xenu::PathFromUtf8(m_core_assets_directory), ec);

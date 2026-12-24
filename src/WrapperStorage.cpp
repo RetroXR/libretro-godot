@@ -77,7 +77,7 @@ void Wrapper::LoadSramFromSource()
         std::memcpy(sram, m_sram_pending.ptr(), n);
         Log("SRAM: applied " + std::to_string(n) + " injected bytes (netplay)");
     }
-    else if (!m_sram_path.empty() && std::filesystem::is_regular_file(Xenu::PathFromUtf8(m_sram_path)))
+    else if (!m_sram_path.empty() && Xenu::MayHoldFile(Xenu::PathFromUtf8(m_sram_path)))
     {
         std::ifstream file(Xenu::PathFromUtf8(m_sram_path), std::ios::binary | std::ios::ate);
         if (file)
@@ -320,7 +320,7 @@ void Wrapper::LoadSramBFromSource()
     if (!m_sram_b_path.empty())
     {
         Log("SRAM B: watching " + std::to_string(size) + " bytes for " + m_sram_b_path);
-        if (std::filesystem::is_regular_file(Xenu::PathFromUtf8(m_sram_b_path)))
+        if (Xenu::MayHoldFile(Xenu::PathFromUtf8(m_sram_b_path)))
         {
             std::ifstream file(Xenu::PathFromUtf8(m_sram_b_path), std::ios::binary | std::ios::ate);
             if (file)
@@ -438,7 +438,7 @@ void Wrapper::LoadRtcFromSource()
     if (rtc == nullptr || size == 0)
         return;
 
-    if (std::filesystem::is_regular_file(Xenu::PathFromUtf8(m_rtc_path)))
+    if (Xenu::MayHoldFile(Xenu::PathFromUtf8(m_rtc_path)))
     {
         std::ifstream file(Xenu::PathFromUtf8(m_rtc_path), std::ios::binary | std::ios::ate);
         const size_t file_size = file ? static_cast<size_t>(file.tellg()) : 0;
@@ -683,7 +683,7 @@ void Wrapper::LoadSramRegion(int index)
     SramRegion& r = m_sram_regions[index];
 
     std::vector<uint8_t> bytes;
-    if (std::filesystem::is_regular_file(r.path))
+    if (Xenu::MayHoldFile(Xenu::PathFromUtf8(r.path)))
     {
         std::ifstream file(Xenu::PathFromUtf8(r.path), std::ios::binary | std::ios::ate);
         if (file)

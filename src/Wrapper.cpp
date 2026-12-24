@@ -83,7 +83,7 @@ std::string Wrapper::ResolveCorePath(const std::string& root_directory, const st
     for (const char* suffix : suffixes)
     {
         std::filesystem::path candidate = cores_dir / Xenu::PathFromUtf8(core_name + suffix);
-        if (std::filesystem::is_regular_file(candidate))
+        if (Xenu::IsRegularFile(candidate))
             return Xenu::PathToUtf8(candidate);
     }
     return Xenu::PathToUtf8(cores_dir / Xenu::PathFromUtf8(core_name + suffixes[0]));
@@ -170,7 +170,7 @@ void Wrapper::StartSubsystemContent(const std::string& root_directory, const std
     std::string core_assets_directory = Xenu::PathToUtf8(Xenu::PathFromUtf8(root_directory) / "core_assets" / Xenu::PathFromUtf8(core_name));
     m_environment_handler->SetDirectories(system_directory, save_directory, core_assets_directory);
 
-    if (!std::filesystem::is_directory(Xenu::PathFromUtf8(m_temp_directory)))
+    if (!Xenu::IsDirectory(Xenu::PathFromUtf8(m_temp_directory)))
     {
         std::error_code ec;
         std::filesystem::create_directories(Xenu::PathFromUtf8(m_temp_directory), ec);
