@@ -153,6 +153,10 @@ struct LinkCoordinator::Port
     bool attached = false;
     bool placed = false;               ///< has stood at an edge of its console since it attached
     int seat = -1;
+    // SeatOrder's answer, good while m_shape_epoch is seats_shape.
+    std::vector<unsigned> bus_to_seat;
+    std::vector<unsigned> seat_to_bus;
+    uint64_t seats_shape = ~0ull;
     uint64_t sent = 0;
     uint64_t delivered = 0;
     bool refused = false;              ///< its cable was refused, and that was logged
@@ -283,6 +287,7 @@ LinkCoordinator::Console* LinkCoordinator::ConsoleFor(Wrapper* owner)
         link_bus_renumbered(d.bus, c);
     }
     d.used[c] = true;
+    ++m_shape_epoch;   // the slot is another machine's now
     return &k;
 }
 
@@ -355,10 +360,13 @@ bool LinkCoordinator::AllAtEdge(const Domain& d) const
 }
 
 /// Bus indexes in the order the room seated the ports, which is what a game
-/// calls player one; link_bus numbers them by console instead.
-void LinkCoordinator::SeatOrder(const Port& p, std::vector<unsigned>& bus_to_seat,
-                                std::vector<unsigned>& seat_to_bus)
+/// calls player one; link_bus numbers them by console instead. Kept on the port
+/// until the bus's shape moves, as a core asks thousands of times a frame.
+void LinkCoordinator::SeatOrder(Port& p)
 {
+    if (p.seats_shape == m_shape_epoch)
+        return;
+    p.seats_shape = m_shape_epoch;
     unsigned consoles[LINK_BUS_MAX_BUS_PORTS], ports[LINK_BUS_MAX_BUS_PORTS];
     const unsigned n = std::min<unsigned>(
         link_bus_view_ports(p.k->d->bus, p.bp, consoles, ports, LINK_BUS_MAX_BUS_PORTS), LINK_BUS_MAX_BUS_PORTS);
@@ -373,12 +381,12 @@ void LinkCoordinator::SeatOrder(const Port& p, std::vector<unsigned>& bus_to_sea
         key[i] = {seat >= 0 ? seat : 0x7fffffff, i};
     }
     std::sort(key.begin(), key.end());
-    bus_to_seat.assign(n, 0);
-    seat_to_bus.assign(n, 0);
+    p.bus_to_seat.assign(n, 0);
+    p.seat_to_bus.assign(n, 0);
     for (unsigned j = 0; j < n; ++j)
     {
-        seat_to_bus[j] = key[j].second;
-        bus_to_seat[key[j].second] = j;
+        p.seat_to_bus[j] = key[j].second;
+        p.bus_to_seat[key[j].second] = j;
     }
 }
 
@@ -569,9 +577,8 @@ int LinkCoordinator::Peers(retro_link_port_t* handle, unsigned* count)
     const int index = link_bus_peers(p->k->d->bus, p->k->c, p->bp, count);
     if (index < 0)
         return index;
-    std::vector<unsigned> b2s, s2b;
-    SeatOrder(*p, b2s, s2b);
-    return static_cast<unsigned>(index) < b2s.size() ? static_cast<int>(b2s[index]) : index;
+    SeatOrder(*p);
+    return static_cast<unsigned>(index) < p->bus_to_seat.size() ? static_cast<int>(p->bus_to_seat[index]) : index;
 }
 
 bool LinkCoordinator::Send(retro_link_port_t* handle, uint64_t tick, unsigned to, const void* buf, size_t len)
@@ -582,10 +589,9 @@ bool LinkCoordinator::Send(retro_link_port_t* handle, uint64_t tick, unsigned to
         return false;
     if (to != RETRO_LINK_BROADCAST)
     {
-        std::vector<unsigned> b2s, s2b;
-        SeatOrder(*p, b2s, s2b);
-        if (to < s2b.size())
-            to = s2b[to];
+        SeatOrder(*p);
+        if (to < p->seat_to_bus.size())
+            to = p->seat_to_bus[to];
     }
     const bool ok = link_bus_send(p->k->d->bus, p->k->c, p->bp, tick, to, buf, len);
     if (ok)
@@ -611,9 +617,8 @@ bool LinkCoordinator::Recv(retro_link_port_t* handle, uint64_t* tick, unsigned* 
         ++p->delivered;
         if (from)
         {
-            std::vector<unsigned> b2s, s2b;
-            SeatOrder(*p, b2s, s2b);
-            *from = sender < b2s.size() ? b2s[sender] : sender;
+            SeatOrder(*p);
+            *from = sender < p->bus_to_seat.size() ? p->bus_to_seat[sender] : sender;
         }
     }
     return ok;
@@ -633,9 +638,8 @@ const void* LinkCoordinator::Peek(retro_link_port_t* handle, uint64_t* tick, uns
     const void* data = link_bus_peek(p->k->d->bus, p->k->c, p->bp, tick, &sender, len);
     if (data && from)
     {
-        std::vector<unsigned> b2s, s2b;
-        SeatOrder(*p, b2s, s2b);
-        *from = sender < b2s.size() ? b2s[sender] : sender;
+        SeatOrder(*p);
+        *from = sender < p->bus_to_seat.size() ? p->bus_to_seat[sender] : sender;
     }
     return data;
 }
@@ -684,16 +688,19 @@ void LinkCoordinator::AdvanceMulti(retro_link_wait* const* waits, unsigned count
 void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console& k,
                                     retro_link_wait* const* waits, unsigned count)
 {
-    // The console's own, so an advance makes no allocation once warmed up.
+    // The console's own, sized once: an advance fills their first n entries.
     std::vector<retro_link_wait>& local = k.adv_local;
     std::vector<unsigned>& from = k.adv_from;
     std::vector<Port*>& ports = k.adv_ports;
     std::vector<retro_link_wait*>& list = k.adv_list;
-    local.clear();
-    from.clear();
-    ports.clear();
-    list.clear();
-    local.reserve(count);
+    if (local.size() < count)
+    {
+        local.resize(count);
+        from.resize(count);
+        ports.resize(count);
+        list.resize(count);
+    }
+    unsigned n = 0;
     for (unsigned i = 0; i < count; ++i)
     {
         Port* p = Resolve(waits[i]->handle);
@@ -705,22 +712,21 @@ void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console&
         }
         retro_link_wait w = *waits[i];
         w.handle = p->bp;
-        local.push_back(w);
-        from.push_back(i);
-        ports.push_back(p);
+        local[n] = w;
+        from[n] = i;
+        ports[n] = p;
+        list[n] = &local[n];
+        ++n;
     }
-    if (local.empty())
+    if (!n)
         return;
-    for (auto& w : local)
-        list.push_back(&w);
-    const unsigned n = static_cast<unsigned>(list.size());
     Domain& d = *k.d;
 
     link_bus_publish(d.bus, k.c, list.data(), n);
     Wake(d, false);
     ++m_counters.advance_calls;
-    for (Port* p : ports)
-        ++p->cost.advance_calls;
+    for (unsigned i = 0; i < n; ++i)
+        ++ports[i]->cost.advance_calls;
 
     const bool measure = MeasureWaits();
     const std::thread::id self = std::this_thread::get_id();
@@ -734,8 +740,8 @@ void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console&
         {
             ++m_counters.advance_waits;
             ++m_counters.co_parks;
-            for (Port* p : ports)
-                ++p->cost.advance_waits;
+            for (unsigned i = 0; i < n; ++i)
+                ++ports[i]->cost.advance_waits;
             k.co_state = Console::CoState::Parked;
             k.wait_list = list.data();
             k.wait_n = n;
@@ -747,27 +753,29 @@ void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console&
             k.wait_n = 0;
             continue;
         }
-        // A leader runs a member that can run instead of waiting for it.
+        // A leader runs a member that can run instead of waiting.
         Group* g = k.lead;
         const bool leads = g && !g->members.empty() && g->tid == self && !g->current;
         if (leads)
         {
-            if (Console* m = PickLocked(*g, false))
+            // First the one it waits for, and one at a time: the leader goes on
+            // as soon as it can, and what it publishes then carries the others
+            // further before they park again.
+            Console* m = AwaitedLocked(*g, k);
+            if (!m)
+                m = PickLocked(*g, false);
+            if (m)
             {
                 // Diagnostic: a leader's time in its members' frames counts as
                 // its wait, so its own cost is its frame less this.
                 const auto ran_at = measure ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-                // Every member that can run, then the leader's own test once:
-                // each test of a leader with four peers is the costly one.
-                do
-                    ResumeLocked(lock, *g, *m);
-                while (!k.stopping && (m = PickLocked(*g, false)) != nullptr);
+                ResumeLocked(lock, *g, *m);
                 if (measure && !k.stopping)
                 {
                     const uint64_t ran = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                         std::chrono::steady_clock::now() - ran_at).count());
-                    for (Port* p : ports)
-                        p->cost.blocked_ns += ran;
+                    for (unsigned i = 0; i < n; ++i)
+                        ports[i]->cost.blocked_ns += ran;
                 }
                 continue;
             }
@@ -807,8 +815,8 @@ void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console&
                        " parks off its co-scheduled group's thread; its peers wait for that thread.");
         }
         ++m_counters.advance_waits;
-        for (Port* p : ports)
-            ++p->cost.advance_waits;
+        for (unsigned i = 0; i < n; ++i)
+            ++ports[i]->cost.advance_waits;
         const auto parked_at = measure ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         k.parked = true;
         k.wait_list = list.data();
@@ -837,8 +845,9 @@ void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console&
         {
             const uint64_t slept = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                 std::chrono::steady_clock::now() - parked_at).count());
-            for (Port* p : ports)
+            for (unsigned i = 0; i < n; ++i)
             {
+                Port* p = ports[i];
                 p->cost.blocked_ns += slept;
                 p->cost.worst_block_ns = std::max(p->cost.worst_block_ns, slept);
                 p->cost.stalls_over_20ms += slept > 20000000ull;
@@ -979,6 +988,16 @@ LinkCoordinator::Console* LinkCoordinator::DesiredLeader(Console& k)
     return bound ? bound : lowest;
 }
 
+/// The member k's blocked advance waits for, if it can run now, or null.
+LinkCoordinator::Console* LinkCoordinator::AwaitedLocked(Group& g, Console& k)
+{
+    if (k.test_valid)
+        for (Console* m : g.members)
+            if (m->c == k.test_by)
+                return RunnableLocked(g, *m, false) ? m : nullptr;
+    return nullptr;
+}
+
 /// Whether k's advance `waits` still cannot be granted. An advance that was
 /// blocked by a peer's bound stays blocked until that peer's buses move (a
 /// publish or a send there: link_bus_changes) or the bus changes shape (an
@@ -1002,23 +1021,26 @@ bool LinkCoordinator::BlockedLocked(Console& k, retro_link_wait* const* waits, u
     return blocked;
 }
 
+/// Whether member m can run now: parked in an advance that can be granted, or
+/// asking for a frame. With `post`, one frame of its own a step of the leader's.
+bool LinkCoordinator::RunnableLocked(Group& g, Console& m, bool post)
+{
+    if (m.co_state == Console::CoState::Parked)
+        return m.stopping || link_bus_released(g.d->bus) || !m.wait_list ||
+               !BlockedLocked(m, m.wait_list, m.wait_n);
+    return m.co_state == Console::CoState::Requested && !m.stopping && !g.dissolving && !g.d->saving &&
+           (!post || m.admitted != g.step);
+}
+
 /// The next console to run, lowest bus index first: a parked one whose
 /// advance can now be granted (or that is going), else one whose frame is
 /// asked for. After the leader's frame (`post`), a member starts at most one
 /// frame a step, so a member asking at once again cannot hold the leader.
 LinkCoordinator::Console* LinkCoordinator::PickLocked(Group& g, bool post)
 {
-    Domain& d = *g.d;
-    const bool released = link_bus_released(d.bus);
     for (Console* m : g.members)
-    {
-        if (m->co_state == Console::CoState::Parked &&
-            (m->stopping || released || !m->wait_list || !BlockedLocked(*m, m->wait_list, m->wait_n)))
+        if (RunnableLocked(g, *m, post))
             return m;
-        if (m->co_state == Console::CoState::Requested && !m->stopping && !g.dissolving && !d.saving &&
-            (!post || m->admitted != g.step))
-            return m;
-    }
     return nullptr;
 }
 
@@ -1163,6 +1185,7 @@ bool LinkCoordinator::HeldAtPowerOn(Console& k)
     // all attached before any frame would otherwise wait for one another.
     link_bus_step_end(k.d->bus);
     Reconcile(*k.d);   // a machine held runs no frame whose edge would do it
+    ++m_shape_epoch;
     for (auto& p : m_ports)
         if (p->bp && p->k->d == k.d && !p->k->in_frame)
             p->placed = true;
@@ -1585,9 +1608,8 @@ int LinkCoordinator::PeersFor(Wrapper* owner, unsigned port, unsigned* count)
     const int index = link_bus_peers(p->k->d->bus, p->k->c, p->bp, count);
     if (index < 0)
         return index;
-    std::vector<unsigned> b2s, s2b;
-    SeatOrder(*p, b2s, s2b);
-    return static_cast<unsigned>(index) < b2s.size() ? static_cast<int>(b2s[index]) : index;
+    SeatOrder(*p);
+    return static_cast<unsigned>(index) < p->bus_to_seat.size() ? static_cast<int>(p->bus_to_seat[index]) : index;
 }
 
 uint64_t LinkCoordinator::Delivered(Wrapper* owner, unsigned port)

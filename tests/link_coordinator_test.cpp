@@ -14,6 +14,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <map>
+#include <mutex>
 #include <set>
 #include <random>
 #include <string>
@@ -1123,6 +1124,180 @@ static void TestReplyOnly()
     Check(same, "8 jittered runs give the same grants and messages");
 }
 
+/// Four machines co-scheduled, the hub leading. In each frame the hub waits for
+/// machine 3 alone, while machines 1 and 2 could run their whole frames.
+static void TestLeaderGoesOnFirst()
+{
+    std::printf("T18 the leader goes on once the machine it waits for has run\n");
+    auto& lc = LinkCoordinator::Get();
+    struct Entry
+    {
+        CoMachine* m = nullptr;
+        int id = 0;
+        std::vector<std::set<int>>* frames = nullptr;   ///< who ran while the hub waited, by frame
+        std::mutex* lock = nullptr;
+        std::atomic<bool>* waiting = nullptr;
+        std::atomic<int> asked{0};       ///< frames its thread has asked for
+        std::vector<Entry>* all = nullptr;
+    };
+    auto ms = MakeStar(4, true, false, 24, 5);
+    std::vector<std::set<int>> ran;
+    std::mutex lock;
+    std::atomic<bool> waiting{false};
+    std::vector<Entry> es(4);
+    for (int i = 0; i < 4; ++i)
+    {
+        es[i].m = ms[i].get();
+        es[i].id = i;
+        es[i].frames = &ran;
+        es[i].lock = &lock;
+        es[i].waiting = &waiting;
+        es[i].all = &es;
+    }
+    auto member = [](void* user) {
+        Entry& e = *static_cast<Entry*>(user);
+        CoMachine& m = *e.m;
+        // It is running: at its frame's start, and each time an advance returns.
+        auto note = [&e] {
+            if (e.waiting->load())
+            {
+                std::lock_guard<std::mutex> hold(*e.lock);
+                e.frames->back().insert(e.id);
+            }
+        };
+        note();
+        const uint64_t end = m.tick + SPAN;
+        while (m.tick < end)
+        {
+            const uint64_t want = std::min(m.tick + GRAIN, end);
+            const uint64_t g = m.Adv(m.tick, want);
+            note();
+            m.Drain();
+            m.tick = (g == RETRO_LINK_UNBOUNDED) ? want : std::min(std::max(g, m.tick), end);
+        }
+        m.Adv(end, end);
+        note();
+        m.Drain();
+        ++m.frame;
+    };
+    auto hub = [](void* user) {
+        Entry& e = *static_cast<Entry*>(user);
+        CoMachine& m = *e.m;
+        auto& c = LinkCoordinator::Get();
+        m.Adv(m.tick, m.tick);
+        // The others' threads ask for their frames first, or it gives up on them.
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+        for (int i = 1; i < 4; ++i)
+            while ((*e.all)[i].asked.load() <= m.frame && std::chrono::steady_clock::now() < until)
+                std::this_thread::yield();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));   // from asking to being seen
+        const uint64_t end = m.tick + SPAN;
+        for (int p = 0; p < 2; ++p)
+            c.Advance(m.hs[p], m.tick, end + GRAIN, m.tick, nullptr);
+        {
+            std::lock_guard<std::mutex> hold(*e.lock);
+            e.frames->emplace_back();
+        }
+        e.waiting->store(true);
+        c.Advance(m.hs[2], m.tick, m.tick + 8 * GRAIN, m.tick + 4 * GRAIN, nullptr);
+        e.waiting->store(false);
+        c.Advance(m.hs[2], m.tick, end + GRAIN, m.tick, nullptr);
+        while (m.tick < end)
+        {
+            const uint64_t g = m.Adv(m.tick, end);
+            m.Drain();
+            m.tick = std::min(std::max(g, m.tick), end);
+        }
+        m.Adv(end, end);
+        m.Drain();
+        ++m.frame;
+    };
+    {
+        Watchdog dog("leader first");
+        std::vector<std::thread> ts;
+        for (int i = 0; i < 4; ++i)
+            ts.emplace_back([&, i] {
+                CoMachine& m = *ms[i];
+                Xenu::g_test_current = m.w;
+                while (m.frame < m.frames)
+                {
+                    ++es[i].asked;
+                    lc.RunFrame(m.w, i ? static_cast<LinkCoordinator::RunFn>(member)
+                                       : static_cast<LinkCoordinator::RunFn>(hub), &es[i], m.affinity);
+                }
+                lc.LeaveCosched(m.w);
+            });
+        for (auto& t : ts)
+            t.join();
+    }
+    // Most frames, not all: the first ones run ungrouped, and a machine whose
+    // thread is seen late is missing. In bus order, 1 and 2 are in nearly every one.
+    int only = 0;
+    for (const auto& f : ran)
+        only += f == std::set<int>{3};
+    Check(ran.size() == 24 && only >= 10, "neither machine that could have run is run first");
+    for (auto& m : ms)
+        lc.DropOwner(m->w);
+}
+
+/// A port's bus index and a message's sender follow the seating through a pull
+/// and a new order, asked over and over between the changes.
+static void TestReseating()
+{
+    std::printf("T19 a new seating is seen at once\n");
+    auto& lc = LinkCoordinator::Get();
+    std::vector<Wrapper*> ws{Fake(), Fake(), Fake()};
+    std::vector<retro_link_port_t*> hs;
+    for (Wrapper* w : ws)
+        hs.push_back(Attach(w, 0));
+    auto edges = [&] {
+        for (Wrapper* w : ws)
+        {
+            lc.FrameStart(w);
+            lc.FrameEnd(w);
+        }
+    };
+    auto seats = [&] {
+        std::vector<int> s;
+        for (int again = 0; again < 3; ++again)
+        {
+            s.clear();
+            for (retro_link_port_t* h : hs)
+                s.push_back(lc.Peers(h, nullptr));
+        }
+        return s;
+    };
+    bool ok = true;
+    const std::vector<std::vector<int>> orders{{0, 1, 2}, {2, 0, 1}, {1, 2, 0}, {2, 1, 0}};
+    for (const auto& order : orders)
+    {
+        for (Wrapper* w : ws)
+            lc.Disconnect(w, 0);
+        edges();
+        for (int s : seats())
+            ok = ok && s <= 0;   // alone, whatever it was before
+        ok = ok && lc.ConnectGroup({{ws[order[0]], 0}, {ws[order[1]], 0}, {ws[order[2]], 0}});
+        edges();
+        const std::vector<int> got = seats();
+        for (int seat = 0; seat < 3; ++seat)
+            ok = ok && got[order[seat]] == seat;
+    }
+    Check(ok, "each order the room seats is the order the machines see");
+    // The last machine leaves and another takes its slot, seated first.
+    lc.DropOwner(ws[2]);
+    ws[2] = Fake();
+    hs[2] = Attach(ws[2], 0);
+    for (int i = 0; i < 2; ++i)
+        lc.Disconnect(ws[i], 0);
+    edges();
+    ok = lc.ConnectGroup({{ws[2], 0}, {ws[0], 0}, {ws[1], 0}});
+    edges();
+    const std::vector<int> got = seats();
+    Check(ok && got[2] == 0 && got[0] == 1 && got[1] == 2, "and so for a machine on a used slot");
+    for (Wrapper* w : ws)
+        lc.DropOwner(w);
+}
+
 int main()
 {
     TestSlotsSwapped();   // first: on a bus no other test has used
@@ -1143,6 +1318,8 @@ int main()
     TestPowerOnPeerNeverAttaches();
     TestPowerCycledRoom();
     TestReplyOnly();
+    TestLeaderGoesOnFirst();
+    TestReseating();
     if (g_failures)
     {
         std::printf("%d FAILED\n", g_failures);

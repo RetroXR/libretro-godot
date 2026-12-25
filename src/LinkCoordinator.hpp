@@ -163,7 +163,7 @@ private:
     Port*    Resolve(retro_link_port_t* handle);
     void     Reconcile(Domain& d);
     void     Wake(Domain& d, bool all);
-    void     SeatOrder(const Port& p, std::vector<unsigned>& bus_to_seat, std::vector<unsigned>& seat_to_bus);
+    void     SeatOrder(Port& p);
     bool     AllAtEdge(const Domain& d) const;
     bool     SaveLocked(Domain& d, std::vector<uint8_t>& out);
     bool     LoadLocked(Domain& d, const std::vector<uint8_t>& in);
@@ -176,7 +176,9 @@ private:
     Console* FindAnyConsole(Wrapper* owner);
     Console* DesiredLeader(Console& k);
     bool     HeldAtPowerOn(Console& k);
+    bool     RunnableLocked(Group& g, Console& m, bool post);
     Console* PickLocked(Group& g, bool post);
+    Console* AwaitedLocked(Group& g, Console& k);
     bool     BlockedLocked(Console& k, retro_link_wait* const* waits, unsigned n);
     void     ResumeLocked(std::unique_lock<std::mutex>& lock, Group& g, Console& m);
     void     HandBackLocked(Group& g);
@@ -199,7 +201,7 @@ private:
     uint64_t m_next_id = 1;
     uint64_t m_topology_epoch = 1;
     std::atomic<uint64_t> m_epoch{0};   ///< moves on every Wake; a spinning advance watches it
-    uint64_t m_shape_epoch = 0;         ///< moves on a Wake for anything but a publish or a send
+    uint64_t m_shape_epoch = 0;         ///< moves with the bus's shape: any Wake but a publish's or a send's
     Counters m_counters;
 };
 }
