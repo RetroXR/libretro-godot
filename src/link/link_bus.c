@@ -44,8 +44,8 @@
  * its port's anchor and every instant as it is, so the hash leaves out only
  * anchors and counts */
 #define LINK_BUS_MAGIC         "LBUS"
-#define LINK_BUS_VERSION       2
-#define LINK_BUS_SAVED_COUNTS  8
+#define LINK_BUS_VERSION       3
+#define LINK_BUS_SAVED_COUNTS  9
 #define LINK_BUS_REC_ATTACHED  1
 #define LINK_BUS_REC_EDGE      2
 #define LINK_BUS_REC_PROMISE   4
@@ -76,8 +76,21 @@
 #define LINK_BUS_LINK_FLIPPED  256 /* off and on again since its view last changed */
 #define LINK_BUS_LINK_BITS     511
 #define LINK_BUS_LINK_RECORD   38  /* a link's bytes: other, flags, join, join_rate, cut, cut_rate */
+#define LINK_BUS_LOAD_CABLES   64  /* cables a load sorts on the stack */
+#define LINK_BUS_LOAD_FIRSTS   16  /* buses whose first record's links a load keeps */
+#define LINK_BUS_MSG_SEEN      1   /* a message's seen byte */
+#define LINK_BUS_MSG_ASKED     2
+#define LINK_BUS_MSG_FLIPPED   4
+#define LINK_BUS_MSG_BITS      7
+#define LINK_BUS_OWED_HANDED   1   /* an owed entry's handed byte */
+#define LINK_BUS_OWED_FLIPPED  2
+#define LINK_BUS_OWED_BITS     3
 #define LINK_BUS_FNV_BASIS     ((((uint64_t)0xCBF29CE4UL) << 32) | 0x84222325UL)
 #define LINK_BUS_FNV_PRIME     ((((uint64_t)0x100UL) << 32) | 0x1B3UL)
+/* Which of a reply-only port's unanswered messages link_bus_first_asked takes */
+#define LINK_BUS_ASKED_HANDED   1
+#define LINK_BUS_ASKED_UNHANDED 2 /* and not flipped */
+#define LINK_BUS_ASKED_FLIPPED  4 /* unhanded, asked before its sender was off and on again */
 
 enum link_bus_repair
 {
@@ -140,6 +153,16 @@ struct link_bus_entry /* one receiver's copy of a message */
    unsigned from_index;
    unsigned char state;
    bool seen;            /* receivable at its port's last grant */
+   bool asked;           /* its receiver has an unhanded entry for it */
+   bool flipped;         /* that entry is flipped */
+};
+
+struct link_bus_asked /* a message a reply-only port has not answered */
+{
+   const struct retro_link_port *from;
+   uint64_t at, rate;    /* its stamp's instant, as ticks of rate */
+   bool handed;          /* its core has been handed it */
+   bool flipped;         /* asked before its sender was off and on again */
 };
 
 struct link_bus_link
@@ -182,6 +205,8 @@ struct retro_link_port
    uint32_t pending;     /* reports not yet given */
    struct link_bus_entry *queue, *queue_tail;     /* landed, in the order recv takes them */
    struct link_bus_entry *waiting, *waiting_tail; /* landing not known yet; send order per index at send */
+   struct link_bus_asked *asked; /* reply-only: what it has not answered, in the order it came */
+   unsigned asked_len, asked_cap;
    uint64_t limit;       /* latest grant: what lands below it is receivable */
    uint64_t idle;        /* the port list's idle_ticks */
    uint64_t last_stamp;  /* highest stamp sent */
@@ -242,6 +267,7 @@ struct link_bus
    size_t cables_len, cables_cap;
    size_t links_cap;     /* every port's links */
    unsigned console_count;
+   unsigned replies;     /* records whose port only answers */
    bool held_back;       /* link_bus_group made a join wait: step_end forms the buses again */
    bool released;
    bool journaling;      /* link_bus_set_journal: sends recorded */
@@ -256,7 +282,8 @@ static const size_t link_bus_saved_counts[LINK_BUS_SAVED_COUNTS] = {
    offsetof(struct link_bus_counts, request_past_earliest),
    offsetof(struct link_bus_counts, skipped_publish),
    offsetof(struct link_bus_counts, left_out),
-   offsetof(struct link_bus_counts, misplaced_call)
+   offsetof(struct link_bus_counts, misplaced_call),
+   offsetof(struct link_bus_counts, refused_reply)
 };
 
 static void *link_bus_alloc(link_bus_t *b, void *ptr, size_t size)
@@ -381,53 +408,115 @@ static void link_bus_mul(uint64_t a, uint64_t b, uint64_t *hi, uint64_t *lo)
    *hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
 }
 
+#if !defined(__SIZEOF_INT128__) && !(defined(_MSC_VER) && defined(_M_X64))
+/* hi:lo / den and its remainder, for hi < den: a long division in 32-bit
+ * digits by den shifted until its top bit is set, each quotient digit
+ * guessed from den's high digit and corrected by its low one */
+static uint64_t link_bus_div(uint64_t hi, uint64_t lo, uint64_t den, uint64_t *rem)
+{
+   uint64_t d1, d0, l1, l0, q1, q0, rhat, mid;
+   unsigned s = 0;
+   if (!(den >> 32))
+   {
+      den <<= 32;
+      s    += 32;
+   }
+   if (!(den >> 48))
+   {
+      den <<= 16;
+      s    += 16;
+   }
+   if (!(den >> 56))
+   {
+      den <<= 8;
+      s    += 8;
+   }
+   if (!(den >> 60))
+   {
+      den <<= 4;
+      s    += 4;
+   }
+   if (!(den >> 62))
+   {
+      den <<= 2;
+      s    += 2;
+   }
+   if (!(den >> 63))
+   {
+      den <<= 1;
+      s    += 1;
+   }
+   if (s)
+   {
+      hi   = (hi << s) | (lo >> (64 - s));
+      lo <<= s;
+   }
+   d1   = den >> 32;
+   d0   = den & 0xFFFFFFFFUL;
+   l1   = lo >> 32;
+   l0   = lo & 0xFFFFFFFFUL;
+   q1   = hi / d1;
+   rhat = hi - q1 * d1;
+   while ((q1 >> 32) || q1 * d0 > ((rhat << 32) | l1))
+   {
+      q1--;
+      if ((rhat += d1) >> 32)
+         break;
+   }
+   mid  = (hi << 32) + l1 - q1 * den;
+   q0   = mid / d1;
+   rhat = mid - q0 * d1;
+   while ((q0 >> 32) || q0 * d0 > ((rhat << 32) | l0))
+   {
+      q0--;
+      if ((rhat += d1) >> 32)
+         break;
+   }
+   *rem = ((mid << 32) + l0 - q0 * den) >> s;
+   return (q1 << 32) | q0;
+}
+#endif
+
 /* t * num / den, rounded down or, with up, up; saturates at LINK_BUS_TICK_MAX.
  * RetroXR: the hardware's 128-bit multiply and divide where the compiler has
- * them, the same exact result as the bitwise long division kept below. That
- * division ran on every tick conversion and was the costliest part of an
- * advance on an ARM headset. */
+ * them, the same exact result as the division in digits above. A division ran
+ * on every tick conversion and was the costliest part of an advance on an ARM
+ * headset. */
 static uint64_t link_bus_scale(uint64_t t, uint64_t num, uint64_t den, bool up)
 {
-   uint64_t q = 0, r;
+   uint64_t hi, lo, q, r;
+   if (num == den && den)
+      return t > LINK_BUS_TICK_MAX ? LINK_BUS_TICK_MAX : t;
 #if defined(__SIZEOF_INT128__)
-   unsigned __int128 p = (unsigned __int128)t * num;
-   if ((uint64_t)(p >> 64) >= den)
-      return LINK_BUS_TICK_MAX;
-   if (!(uint64_t)(p >> 64))
    {
-      q = (uint64_t)p / den;
-      r = (uint64_t)p - q * den;
+      unsigned __int128 p = (unsigned __int128)t * num;
+      hi = (uint64_t)(p >> 64);
+      lo = (uint64_t)p;
+   }
+#elif defined(_MSC_VER) && defined(_M_X64)
+   lo = _umul128(t, num, &hi);
+#else
+   link_bus_mul(t, num, &hi, &lo);
+#endif
+   if (hi >= den)
+      return LINK_BUS_TICK_MAX;
+   if (!hi)
+   {
+      q = lo / den;
+      r = lo % den;
    }
    else
    {
-      unsigned __int128 qq = p / den;
-      q = (uint64_t)qq;
-      r = (uint64_t)(p - qq * den);
-   }
+#if defined(__SIZEOF_INT128__)
+      unsigned __int128 p = ((unsigned __int128)hi << 64) | lo;
+      q = (uint64_t)(p / den);
+      r = lo - q * den;
 #elif defined(_MSC_VER) && defined(_M_X64)
-   uint64_t hi, lo = _umul128(t, num, &hi);
-   if (hi >= den)
-      return LINK_BUS_TICK_MAX;
-   q = _udiv128(hi, lo, den, &r);
+      q = _udiv128(hi, lo, den, &r);
 #else
-   uint64_t hi, lo;
-   int i;
-   link_bus_mul(t, num, &hi, &lo);
-   if (hi >= den)
-      return LINK_BUS_TICK_MAX;
-   r = hi;
-   for (i = 63; i >= 0; i--)
-   {
-      bool carry = (r >> 63) != 0;
-      r  = (r << 1) | ((lo >> i) & 1);
-      q <<= 1;
-      if (carry || r >= den)
-      {
-         r -= den;
-         q |= 1;
-      }
-   }
+      q = link_bus_div(hi, lo, den, &r);
 #endif
+   }
    if (up && r && q < LINK_BUS_TICK_MAX)
       q++;
    return q > LINK_BUS_TICK_MAX ? LINK_BUS_TICK_MAX : q;
@@ -757,6 +846,155 @@ static void link_bus_wait(struct retro_link_port *p, struct link_bus_entry *e)
    p->waiting_tail = e;
 }
 
+static bool link_bus_replies(const struct retro_link_port *p)
+{
+   return (p->flags & RETRO_LINK_PORT_REPLY_ONLY) != 0;
+}
+
+/* Room in q's set for one more message; false when out of memory */
+static bool link_bus_asked_room(link_bus_t *b, struct retro_link_port *q)
+{
+   struct link_bus_asked *asked;
+   unsigned cap;
+   if (q->asked_len < q->asked_cap)
+      return true;
+   cap   = q->asked_cap ? q->asked_cap * 2 : LINK_BUS_ASKED_RESERVE;
+   asked = (struct link_bus_asked*)link_bus_alloc(b, q->asked, cap * sizeof(*asked));
+   if (!asked)
+      return false;
+   q->asked     = asked;
+   q->asked_cap = cap;
+   return true;
+}
+
+static void link_bus_ask(struct retro_link_port *q, const struct retro_link_port *from,
+      uint64_t at, uint64_t rate)
+{
+   struct link_bus_asked *a = &q->asked[q->asked_len++];
+   a->from    = from;
+   a->at      = at;
+   a->rate    = rate;
+   a->handed  = false;
+   a->flipped = false;
+}
+
+/* Of q's messages from "from" that want names, the one stamped earliest,
+ * the first on a tie; false for none */
+static bool link_bus_first_asked(const struct retro_link_port *q,
+      const struct retro_link_port *from, unsigned want, unsigned *which)
+{
+   bool found = false;
+   unsigned i;
+   for (i = 0; i < q->asked_len; i++)
+   {
+      const struct link_bus_asked *a = &q->asked[i];
+      unsigned kind                  = a->handed ? LINK_BUS_ASKED_HANDED
+         : a->flipped ? LINK_BUS_ASKED_FLIPPED : LINK_BUS_ASKED_UNHANDED;
+      if (a->from != from || !(want & kind))
+         continue;
+      if (!found || link_bus_instant_before(a->at, a->rate,
+               q->asked[*which].at, q->asked[*which].rate))
+         *which = i;
+      found = true;
+   }
+   return found;
+}
+
+/* The rest keep the order they came in: the save holds it */
+static void link_bus_unask(struct retro_link_port *q, unsigned which)
+{
+   q->asked_len--;
+   memmove(q->asked + which, q->asked + which + 1,
+         (q->asked_len - which) * sizeof(*q->asked));
+}
+
+/* p's core is handed e. The queue hands out by landing, so the earliest
+ * unhanded message of e's kind from e's sender is e or one that lands on
+ * e's tick */
+static void link_bus_hand(struct retro_link_port *p, struct link_bus_entry *e)
+{
+   unsigned which;
+   unsigned want = e->flipped ? LINK_BUS_ASKED_FLIPPED : LINK_BUS_ASKED_UNHANDED;
+   if (!e->asked)
+      return;
+   e->asked   = false;
+   e->flipped = false;
+   if (link_bus_first_asked(p, e->msg->from, want, &which))
+      p->asked[which].handed = true;
+}
+
+/* q forgets what it owes "from", or everyone for NULL; with flipped, only
+ * what was asked before "from" was off and on again. A message of theirs
+ * still queued marks nothing when handed. */
+static void link_bus_forget(struct retro_link_port *q,
+      const struct retro_link_port *from, bool flipped)
+{
+   struct link_bus_entry *e;
+   unsigned i, kept = 0;
+   /* Nothing marked asked without an entry */
+   if (!q->asked_len)
+      return;
+   for (i = 0; i < q->asked_len; i++)
+      if ((from && q->asked[i].from != from) || (flipped && !q->asked[i].flipped))
+         q->asked[kept++] = q->asked[i];
+   q->asked_len = kept;
+   for (e = q->queue; e; e = e->next)
+      if ((!from || e->msg->from == from) && (!flipped || e->flipped))
+         e->asked = e->flipped = false;
+   for (e = q->waiting; e; e = e->next)
+      if ((!from || e->msg->from == from) && (!flipped || e->flipped))
+         e->asked = e->flipped = false;
+}
+
+/* "from" is off and on again while q still sees it: what it has asked q
+ * so far is forgotten at q's edge, where q sees that */
+static void link_bus_flip(struct retro_link_port *q, const struct retro_link_port *from)
+{
+   struct link_bus_entry *e;
+   unsigned i;
+   if (!q->asked_len)
+      return;
+   for (i = 0; i < q->asked_len; i++)
+      if (q->asked[i].from == from)
+         q->asked[i].flipped = true;
+   for (e = q->queue; e; e = e->next)
+      if (e->asked && e->msg->from == from)
+         e->flipped = true;
+   for (e = q->waiting; e; e = e->next)
+      if (e->asked && e->msg->from == from)
+         e->flipped = true;
+}
+
+/* The next port a send from p to "to" reaches, or NULL, walking the
+ * records from *i; *n counts p and the ports in its view walked, which
+ * is their index. Both start at 0. */
+static struct retro_link_port *link_bus_receiver(const link_bus_t *b,
+      const struct retro_link_port *p, unsigned to, size_t *i, unsigned *n)
+{
+   while (*i < b->recs_len)
+   {
+      struct retro_link_port *q = b->recs[(*i)++];
+      unsigned index;
+      if (q != p && !(link_bus_link(p, q)->flags & LINK_BUS_LINK_VIEW))
+         continue;
+      index = (*n)++;
+      if (q != p && (to == RETRO_LINK_BROADCAST || index == to))
+         return q;
+   }
+   return NULL;
+}
+
+/* The one port a send from p to "to" reaches, or NULL */
+static struct retro_link_port *link_bus_target(const link_bus_t *b,
+      const struct retro_link_port *p, unsigned to)
+{
+   size_t i   = 0;
+   unsigned n = 0;
+   if (to == RETRO_LINK_BROADCAST && p->seen != 1)
+      return NULL;
+   return link_bus_receiver(b, p, to, &i, &n);
+}
+
 static void link_bus_retire(link_bus_t *b, struct link_bus_entry *e)
 {
    struct link_bus_msg *m = e->msg;
@@ -768,7 +1006,7 @@ static void link_bus_retire(link_bus_t *b, struct link_bus_entry *e)
    link_bus_give(&b->pools[LINK_BUS_POOL_ENTRY], e);
 }
 
-/* Drops every message queued for p */
+/* Drops every message queued for p, and all it owes */
 static void link_bus_drop(link_bus_t *b, struct retro_link_port *p)
 {
    struct link_bus_entry *e, *next;
@@ -786,6 +1024,7 @@ static void link_bus_drop(link_bus_t *b, struct retro_link_port *p)
    p->queue_tail   = NULL;
    p->waiting      = NULL;
    p->waiting_tail = NULL;
+   link_bus_forget(p, NULL, false);
 }
 
 /* p's anchor has become known: the messages waiting for it land */
@@ -873,22 +1112,35 @@ static bool link_bus_quiet(const struct retro_link_port *p)
    return p->anchor >= p->last_stamp && p->anchor - p->last_stamp >= span;
 }
 
+/* The record after q, or the first for NULL, that may bound p: one on p's
+ * bus, or any once p is cut from a port off its bus */
+static const struct retro_link_port *link_bus_next_peer(const struct retro_link_port *p,
+      const struct retro_link_port *q, size_t *i)
+{
+   const link_bus_t *b = p->owner;
+   if (!p->apart)
+      return q ? q->next : p->head;
+   return *i < b->recs_len ? b->recs[(*i)++] : NULL;
+}
+
 /* The highest tick on p's clock its peers allow, and the peer that sets it;
  * RETRO_LINK_UNBOUNDED when no peer bounds p. A peer whose tick at its edge
  * is not known holds p at that edge's instant, or at its promise's if a
  * frame that ended with no frame-end publish left it earlier; a held or
- * silent one holds nobody. A peer bounds p from the pair's join instant and
+ * silent one holds nobody. A reply-only peer holds p only while it owes p
+ * an answer, and no earlier than the earliest message from p it has not
+ * answered, handed or not. A peer bounds p from the pair's join instant and
  * before its cut. */
 static uint64_t link_bus_bound(const struct retro_link_port *p,
       const struct retro_link_port **by)
 {
-   const link_bus_t *b = p->owner;
-   uint64_t bound      = RETRO_LINK_UNBOUNDED;
-   size_t i;
-   for (i = 0; i < b->recs_len; i++)
+   const link_bus_t *b             = p->owner;
+   const struct retro_link_port *q = NULL;
+   uint64_t bound                  = RETRO_LINK_UNBOUNDED;
+   size_t i                        = 0;
+   while ((q = link_bus_next_peer(p, q, &i)))
    {
-      const struct retro_link_port *q = b->recs[i];
-      const struct link_bus_link *k   = link_bus_link(p, q);
+      const struct link_bus_link *k = link_bus_link(p, q);
       uint64_t at, rate = q->rate, t;
       bool early, late;
       if (     q == p || !(k->flags & (LINK_BUS_LINK_TOGETHER | LINK_BUS_LINK_CUT))
@@ -900,6 +1152,18 @@ static uint64_t link_bus_bound(const struct retro_link_port *p,
          uint64_t was = link_bus_when(q->last_since, q->last_anchor, q->promise);
          if (was < at)
             at = was;
+      }
+      if (link_bus_replies(q))
+      {
+         unsigned which;
+         if (!link_bus_first_asked(q, p, LINK_BUS_ASKED_HANDED | LINK_BUS_ASKED_UNHANDED
+                  | LINK_BUS_ASKED_FLIPPED, &which))
+            continue;
+         if (link_bus_instant_before(at, rate, q->asked[which].at, q->asked[which].rate))
+         {
+            at   = q->asked[which].at;
+            rate = q->asked[which].rate;
+         }
       }
       early = (k->flags & LINK_BUS_LINK_JOIN)
          && link_bus_instant_before(at, rate, k->join, k->join_rate);
@@ -1340,6 +1604,12 @@ static void link_bus_came_on(const link_bus_t *b, struct retro_link_port *r,
    }
    link_bus_on(link_bus_link(r, m), j, rate, !ka, hold);
    link_bus_on(link_bus_link(m, r), j, rate, !kc, hold);
+   /* Back while still in view: what was asked before is forgotten at the
+    * asked port's edge, what is asked from now on is owed */
+   if (!hold && (link_bus_link(r, m)->flags & LINK_BUS_LINK_FLIPPED))
+      link_bus_flip(r, m);
+   if (!hold && (link_bus_link(m, r)->flags & LINK_BUS_LINK_FLIPPED))
+      link_bus_flip(m, r);
 }
 
 /* r and m leave one bus at t (ticks of rate): from now on they carry and
@@ -1427,8 +1697,8 @@ static void link_bus_known(link_bus_t *b, struct retro_link_port *p)
 
 /* e, from p to q, stamped at the instant at and sent from the instant
  * sent_at (both ticks of p's rate), goes on its way: landed, waiting for
- * what it needs, or dropped */
-static void link_bus_route(link_bus_t *b, struct retro_link_port *p,
+ * what it needs, or dropped, when it returns false */
+static bool link_bus_route(link_bus_t *b, struct retro_link_port *p,
       struct retro_link_port *q, struct link_bus_entry *e, uint64_t at, uint64_t sent_at)
 {
    const struct link_bus_link *k = link_bus_link(p, q);
@@ -1470,8 +1740,11 @@ static void link_bus_route(link_bus_t *b, struct retro_link_port *p,
    /* Dropped when sent, it lands nowhere: its landing would hang on
     * whether q's tick at its edge is known yet */
    if (!q->live || !link_bus_carries(k, at, p->rate, land, q->rate))
+   {
       link_bus_retire(b, e);
-   else if (e->state == LINK_BUS_LANDED)
+      return false;
+   }
+   if (e->state == LINK_BUS_LANDED)
    {
       if (e->journal_gen == b->journal_gen)
          b->journal[e->journal].landing = e->landing;
@@ -1479,6 +1752,7 @@ static void link_bus_route(link_bus_t *b, struct retro_link_port *p,
    }
    else
       link_bus_wait(q, e);
+   return true;
 }
 
 /* The latest join instant of p's links to placed new peers */
@@ -1642,6 +1916,10 @@ static void link_bus_see(link_bus_t *b, unsigned c)
          unsigned view           = link_bus_view(b, r, k);
          if (b->recs[j] == r)
             continue;
+         /* Its core is told the peer left, or was off and on again */
+         if (     (k->flags & LINK_BUS_LINK_VIEW)
+               && (!view || (k->flags & LINK_BUS_LINK_FLIPPED)))
+            link_bus_forget(r, b->recs[j], view != 0);
          k->flags = (k->flags & ~(LINK_BUS_LINK_VIEW | LINK_BUS_LINK_WAS | LINK_BUS_LINK_FLIPPED))
             | view | ((k->flags & LINK_BUS_LINK_VIEW) ? LINK_BUS_LINK_WAS : 0);
          if (view)
@@ -1834,6 +2112,7 @@ void link_bus_free(link_bus_t *b)
    {
       free(b->recs[i]->protocol);
       free(b->recs[i]->links);
+      free(b->recs[i]->asked);
       free(b->recs[i]);
    }
    for (c = 0; c < b->console_count; c++)
@@ -1887,6 +2166,7 @@ retro_link_port_t *link_bus_attach(link_bus_t *b, unsigned console, unsigned por
 {
    const struct retro_link_port_info *e = NULL;
    struct retro_link_port *p;
+   struct link_bus_asked *asked         = NULL;
    char *protocol                       = NULL;
    if (!b || console >= b->console_count || !protocol_id || !clock_rate)
       return NULL;
@@ -1909,9 +2189,20 @@ retro_link_port_t *link_bus_attach(link_bus_t *b, unsigned console, unsigned por
          return NULL;
       memcpy(protocol, protocol_id, len);
    }
+   if (     e && (e->flags & RETRO_LINK_PORT_REPLY_ONLY)
+         && (!p || p->asked_cap < LINK_BUS_ASKED_RESERVE))
+   {
+      if (!(asked = (struct link_bus_asked*)link_bus_alloc(b, p ? p->asked : NULL,
+            LINK_BUS_ASKED_RESERVE * sizeof(*asked))))
+      {
+         free(protocol);
+         return NULL;
+      }
+   }
    if (!p && !(p = link_bus_new_port(b, console, port)))
    {
       free(protocol);
+      free(asked);
       return NULL;
    }
    if (protocol)
@@ -1919,8 +2210,18 @@ retro_link_port_t *link_bus_attach(link_bus_t *b, unsigned console, unsigned por
       free(p->protocol);
       p->protocol = protocol;
    }
+   if (asked)
+   {
+      p->asked     = asked;
+      p->asked_cap = LINK_BUS_ASKED_RESERVE;
+   }
    p->rate      = clock_rate;
-   p->flags     = e ? (e->flags & RETRO_LINK_PORT_SHARED_MEDIUM) : 0;
+   b->replies  -= link_bus_replies(p);
+   p->flags     = e ? (e->flags & (RETRO_LINK_PORT_SHARED_MEDIUM | RETRO_LINK_PORT_REPLY_ONLY)) : 0;
+   b->replies  += link_bus_replies(p);
+   /* Without the flag it owes nothing, and its save holds no set */
+   if (!link_bus_replies(p))
+      link_bus_forget(p, NULL, false);
    p->max_ports = e ? e->max_ports : 0;
    p->idle      = e ? e->idle_ticks : 0;
    p->attached  = true;
@@ -2014,11 +2315,12 @@ int link_bus_peers(link_bus_t *b, unsigned console, retro_link_port_t *h, unsign
 bool link_bus_send(link_bus_t *b, unsigned console, retro_link_port_t *h, uint64_t tick,
       unsigned to, const void *buf, size_t len)
 {
-   struct retro_link_port *p = NULL;
+   struct retro_link_port *p = NULL, *q = NULL;
    struct link_bus_msg *m;
-   unsigned cell = 0, n, index = 0;
+   unsigned cell = 0, n, index, which = 0;
    uint64_t at, from_at;
    size_t i;
+   bool raised = false;
    if (b)
       p = link_bus_call(b, console, h);
    if (!p || len > RETRO_LINK_MAX_PAYLOAD || (!buf && len))
@@ -2031,6 +2333,12 @@ bool link_bus_send(link_bus_t *b, unsigned console, retro_link_port_t *h, uint64
    }
    if (to != RETRO_LINK_BROADCAST && (to > p->seen || to == link_bus_index(b, p)))
       return false;
+   if (     link_bus_replies(p) && (!(q = link_bus_target(b, p, to))
+         || !link_bus_first_asked(p, q, LINK_BUS_ASKED_HANDED, &which)))
+   {
+      b->counts.refused_reply++;
+      return false;
+   }
    n = to == RETRO_LINK_BROADCAST ? p->seen : 1;
    cell = link_bus_cell_class(len);
    if (     link_bus_cell_pick(b, cell) == LINK_BUS_CELLS
@@ -2041,12 +2349,42 @@ bool link_bus_send(link_bus_t *b, unsigned console, retro_link_port_t *h, uint64
          || !link_bus_reserve(b, &b->pools[LINK_BUS_POOL_ENTRY], n)
          || (b->journaling && !link_bus_journal_room(b, n)))
       return false;
+   /* Room where it asks; a cut port owes nothing, its messages drop at
+    * its edge. A reply-only sender reaches only q. */
+   if (link_bus_replies(p))
+   {
+      if (link_bus_replies(q) && !q->cut && !link_bus_asked_room(b, q))
+         return false;
+   }
+   else if (b->replies)
+   {
+      i     = 0;
+      index = 0;
+      while ((q = link_bus_receiver(b, p, to, &i, &index)))
+         if (link_bus_replies(q) && !q->cut && !link_bus_asked_room(b, q))
+            return false;
+   }
 
    if (p->promise_valid && tick < p->promise)
    {
-      tick = p->promise;
-      b->counts.low_stamp++;
+      tick   = p->promise;
+      raised = true;
    }
+   /* Keep an answer at or after the question's instant, which bounded the
+    * peer; renumbering, a skipped publish or safe < local can put p->promise
+    * earlier than that instant. */
+   if (link_bus_replies(p))
+   {
+      const struct link_bus_asked *a = &p->asked[which];
+      if (link_bus_instant_before(link_bus_instant(p, tick), p->rate, a->at, a->rate))
+      {
+         tick   = link_bus_onto(p, a->at, a->rate, true);
+         raised = true;
+      }
+      link_bus_unask(p, which);
+   }
+   if (raised)
+      b->counts.low_stamp++;
    if (!p->sent || tick > p->last_stamp)
       p->last_stamp = tick;
    p->sent = true;
@@ -2064,23 +2402,19 @@ bool link_bus_send(link_bus_t *b, unsigned console, retro_link_port_t *h, uint64
       memcpy(m->cell, buf, len);
 
    /* To the ports in its view, a silent or held one included */
-   for (i = 0; i < b->recs_len; i++)
+   i     = 0;
+   index = 0;
+   while ((q = link_bus_receiver(b, p, to, &i, &index)))
    {
-      struct retro_link_port *q    = b->recs[i];
-      const struct link_bus_link *k = link_bus_link(p, q);
       struct link_bus_entry *e;
       struct link_bus_sent *j;
-      if (q == p)
-         index++;
-      if (q == p || !(k->flags & LINK_BUS_LINK_VIEW))
-         continue;
-      if (to != RETRO_LINK_BROADCAST && index++ != to)
-         continue;
       e              = (struct link_bus_entry*)link_bus_take(&b->pools[LINK_BUS_POOL_ENTRY]);
       e->msg         = m;
       e->landing     = RETRO_LINK_UNBOUNDED;
       e->seq         = b->sends;
       e->seen        = false;
+      e->asked       = false;
+      e->flipped     = false;
       /* unrecorded: a generation the journal never has */
       e->journal_gen = b->journal_gen - 1;
       e->journal     = 0;
@@ -2099,7 +2433,11 @@ bool link_bus_send(link_bus_t *b, unsigned console, retro_link_port_t *h, uint64
          memset(j->head, 0, sizeof(j->head));
          memcpy(j->head, m->cell, len < sizeof(j->head) ? len : sizeof(j->head));
       }
-      link_bus_route(b, p, q, e, at, from_at);
+      if (link_bus_route(b, p, q, e, at, from_at) && link_bus_replies(q) && !q->cut)
+      {
+         link_bus_ask(q, p, at, p->rate);
+         e->asked = true;
+      }
    }
    b->sends++;
    link_bus_changed(b, p);
@@ -2137,6 +2475,7 @@ bool link_bus_recv(link_bus_t *b, unsigned console, retro_link_port_t *h, uint64
       *tick = e->landing;
    if (from)
       *from = e->from_index;
+   link_bus_hand(p, e);
    link_bus_pop(b, p);
    b->consoles[console].activity++;
    return true;
@@ -2145,8 +2484,8 @@ bool link_bus_recv(link_bus_t *b, unsigned console, retro_link_port_t *h, uint64
 const void *link_bus_peek(link_bus_t *b, unsigned console, retro_link_port_t *h,
       uint64_t *tick, unsigned *from, size_t *len)
 {
-   struct retro_link_port *p;
-   const struct link_bus_entry *e = NULL;
+   struct retro_link_port *p = NULL;
+   struct link_bus_entry *e  = NULL;
    if (b && (p = link_bus_call(b, console, h)))
       e = link_bus_next(p);
    if (len)
@@ -2157,6 +2496,7 @@ const void *link_bus_peek(link_bus_t *b, unsigned console, retro_link_port_t *h,
       *tick = e->landing;
    if (from)
       *from = e->from_index;
+   link_bus_hand(p, e);
    return e->msg->cell;
 }
 
@@ -2915,12 +3255,30 @@ static bool link_bus_step(const struct retro_link_port *p, struct link_bus_order
    }
 }
 
+/* Steps through p's set in the order a blob holds it: by its senders'
+ * records, each sender's in the order they came. *rec and *i start at 0;
+ * NULL after the last, else *rec is its sender's. */
+static const struct link_bus_asked *link_bus_owed(const link_bus_t *b,
+      const struct retro_link_port *p, size_t *rec, unsigned *i)
+{
+   for (; *rec < b->recs_len; (*rec)++, *i = 0)
+      while (*i < p->asked_len)
+      {
+         const struct link_bus_asked *a = &p->asked[(*i)++];
+         if (a->from == b->recs[*rec])
+            return a;
+      }
+   return NULL;
+}
+
 static void link_bus_walk_entry(const link_bus_t *b, const struct retro_link_port *p,
       const struct link_bus_entry *e, uint64_t rank, struct link_bus_out *o)
 {
    const struct link_bus_msg *m = e->msg;
    link_bus_put_u(o, e->state, 1, true);
-   link_bus_put_u(o, e->seen, 1, true);
+   link_bus_put_u(o, (e->seen    ? LINK_BUS_MSG_SEEN    : 0)
+                   | (e->asked   ? LINK_BUS_MSG_ASKED   : 0)
+                   | (e->flipped ? LINK_BUS_MSG_FLIPPED : 0), 1, true);
    link_bus_put_u(o, link_bus_at(b, m->from->console, m->from->port), 4, true);
    link_bus_put_u(o, e->from_index, 1, true);
    link_bus_put_u(o, rank, 8, true);
@@ -3006,10 +3364,26 @@ static void link_bus_walk_port(const link_bus_t *b, const struct retro_link_port
    order.e = NULL;
    while (link_bus_step(p, &order))
       link_bus_walk_entry(b, p, order.e, order.rank, o);
+   if (link_bus_replies(p))
+   {
+      const struct link_bus_asked *a;
+      unsigned k = 0;
+      link_bus_put_u(o, p->asked_len, 4, true);
+      i = 0;
+      while ((a = link_bus_owed(b, p, &i, &k)))
+      {
+         link_bus_put_u(o, i, 4, true);
+         link_bus_put_u(o, a->at, 8, true);
+         link_bus_put_u(o, a->rate, 8, true);
+         link_bus_put_u(o, (a->handed  ? LINK_BUS_OWED_HANDED  : 0)
+                         | (a->flipped ? LINK_BUS_OWED_FLIPPED : 0), 1, true);
+      }
+   }
 }
 
 /* The blob: header, counts, held_back, holds, the records' consoles and
- * ports, the cables between them, then each record with its queue */
+ * ports, the cables between them, then each record with its queue and, if
+ * reply-only, its set */
 static void link_bus_walk(const link_bus_t *b, struct link_bus_out *o)
 {
    size_t i;
@@ -3096,14 +3470,27 @@ uint64_t link_bus_hash(const link_bus_t *b)
    return o.hash;
 }
 
+struct link_bus_firsts /* the first buses' first records and their links */
+{
+   const unsigned char *links[LINK_BUS_LOAD_FIRSTS];
+   size_t rec[LINK_BUS_LOAD_FIRSTS];
+   size_t n;
+};
+
 struct link_bus_in    /* a blob being read by link_bus_load */
 {
    const unsigned char *at, *end;
    const unsigned char *table; /* the records' consoles and ports, 8 bytes each */
    const unsigned char *cons;  /* each console's LINK_BUS_CON_ bits */
+   const unsigned char *ports; /* the first record */
+   const unsigned char *link_at; /* the last record read's links */
    size_t recs;
+   size_t links, together;      /* how many those are, and how many TOGETHER */
+   size_t firsts, others;       /* CHECK: links of first records, records after */
    size_t need[LINK_BUS_POOLS]; /* CHECK: pool items its queues take */
+   struct link_bus_firsts *kept; /* CHECK */
    enum link_bus_pass pass;
+   unsigned version;            /* 2 has no reply-only flag, set or refusal count */
    bool bad;                    /* it ended early */
 };
 
@@ -3190,16 +3577,18 @@ static void link_bus_sort(uint64_t *k, size_t n)
 }
 
 /* Whether no two of the n cables at s join the same two records; sorts
- * them in a block of 8 bytes a cable, freed here */
+ * them on the stack or, past LINK_BUS_LOAD_CABLES, in a block freed here */
 static bool link_bus_distinct(link_bus_t *b, const unsigned char *s, size_t n)
 {
    struct link_bus_in t;
-   uint64_t *keys;
+   uint64_t kept[LINK_BUS_LOAD_CABLES];
+   uint64_t *keys = kept;
    size_t i;
-   bool distinct = true;
+   bool distinct  = true;
    if (n < 2)
       return true;
-   if (!(keys = (uint64_t*)link_bus_alloc(b, NULL, n * sizeof(*keys))))
+   if (     n > LINK_BUS_LOAD_CABLES
+         && !(keys = (uint64_t*)link_bus_alloc(b, NULL, n * sizeof(*keys))))
       return false;
    t.at  = s;
    t.end = s + n * 8;
@@ -3213,13 +3602,15 @@ static bool link_bus_distinct(link_bus_t *b, const unsigned char *s, size_t n)
    link_bus_sort(keys, n);
    for (i = 1; i < n && distinct; i++)
       distinct = keys[i] != keys[i - 1];
-   free(keys);
+   if (keys != kept)
+      free(keys);
    return distinct;
 }
 
-/* One of the n messages of p in the blob */
+/* One of the n messages of p in the blob; only a reply-only port's are
+ * asked */
 static bool link_bus_read_entry(link_bus_t *b, struct link_bus_in *in,
-      struct retro_link_port *p, size_t n)
+      struct retro_link_port *p, size_t n, bool replies)
 {
    unsigned state  = (unsigned)link_bus_get_u(in, 1);
    unsigned seen   = (unsigned)link_bus_get_u(in, 1);
@@ -3234,7 +3625,9 @@ static bool link_bus_read_entry(link_bus_t *b, struct link_bus_in *in,
    size_t len      = (size_t)link_bus_get_u(in, 4);
    const unsigned char *payload = link_bus_get_bytes(in, len);
    unsigned cell;
-   if (     in->bad || state > LINK_BUS_REJOIN || seen > 1 || from >= in->recs || rank >= n
+   if (     in->bad || state > LINK_BUS_REJOIN || seen > LINK_BUS_MSG_BITS
+         || ((seen & LINK_BUS_MSG_FLIPPED) && !(seen & LINK_BUS_MSG_ASKED))
+         || ((seen & LINK_BUS_MSG_ASKED) && !replies) || from >= in->recs || rank >= n
          || index >= LINK_BUS_MAX_BUS_PORTS || len > RETRO_LINK_MAX_PAYLOAD
          || (state != LINK_BUS_LANDED && !rate))
       return false;
@@ -3260,7 +3653,9 @@ static bool link_bus_read_entry(link_bus_t *b, struct link_bus_in *in,
          memcpy(m->cell, payload, len);
       e->msg         = m;
       e->state       = (unsigned char)state;
-      e->seen        = seen != 0;
+      e->seen        = (seen & LINK_BUS_MSG_SEEN) != 0;
+      e->asked       = (seen & LINK_BUS_MSG_ASKED) != 0;
+      e->flipped     = (seen & LINK_BUS_MSG_FLIPPED) != 0;
       e->from_index  = index;
       e->seq         = rank;
       e->landing     = state == LINK_BUS_LANDED ? p->anchor + landed : RETRO_LINK_UNBOUNDED;
@@ -3275,6 +3670,135 @@ static bool link_bus_read_entry(link_bus_t *b, struct link_bus_in *in,
       else
          link_bus_wait(p, e);
    }
+   return true;
+}
+
+/* The message at t, read already: whether it is asked, and its key, its
+ * sender's record and then its mark */
+static bool link_bus_asked_key(struct link_bus_in *t, uint64_t *key)
+{
+   unsigned seen;
+   uint64_t from;
+   link_bus_get_u(t, 1);
+   seen = (unsigned)link_bus_get_u(t, 1);
+   from = link_bus_get_u(t, 4);
+   /* index, rank, landing, instant, rate, sent instant and rate */
+   link_bus_get_bytes(t, 1 + 6 * 8);
+   link_bus_get_bytes(t, (size_t)link_bus_get_u(t, 4));
+   *key = (from << 1) | ((seen & LINK_BUS_MSG_FLIPPED) ? 1 : 0);
+   return (seen & LINK_BUS_MSG_ASKED) != 0;
+}
+
+/* The owed entry at t, read already: whether it is not handed, and its key
+ * as link_bus_asked_key's */
+static bool link_bus_owed_key(struct link_bus_in *t, uint64_t *key)
+{
+   uint64_t from = link_bus_get_u(t, 4);
+   unsigned marks;
+   link_bus_get_bytes(t, 16); /* at, rate */
+   marks = (unsigned)link_bus_get_u(t, 1);
+   *key  = (from << 1) | ((marks & LINK_BUS_OWED_FLIPPED) ? 1 : 0);
+   return !(marks & LINK_BUS_OWED_HANDED);
+}
+
+/* Whether the asked ones of the n messages at msgs and the unhanded ones of
+ * the count entries of the set at s pair up, by sender and mark. The set is
+ * in sender order, so each sender's run is counted against the messages in
+ * place: nothing is copied, sorted or allocated. */
+static bool link_bus_paired(const unsigned char *msgs, size_t n,
+      const unsigned char *s, size_t count)
+{
+   struct link_bus_in t, u;
+   size_t i = 0, j, asked = 0, owed = 0;
+   uint64_t key;
+   u.bad = false;
+   t.bad = false;
+   t.at  = msgs;
+   t.end = s;
+   for (j = 0; j < n; j++)
+      if (link_bus_asked_key(&t, &key))
+         asked++;
+   t.at  = s;
+   t.end = s + count * LINK_BUS_OWED_RECORD;
+   while (i < count)
+   {
+      size_t want[2] = { 0, 0 }, got[2] = { 0, 0 };
+      uint64_t from  = 0;
+      bool begun     = false;
+      for (; i < count; i++)
+      {
+         const unsigned char *mark = t.at;
+         bool unhanded             = link_bus_owed_key(&t, &key);
+         if (begun && (key >> 1) != from)
+         {
+            t.at = mark;
+            break;
+         }
+         begun = true;
+         from  = key >> 1;
+         if (unhanded)
+            want[key & 1]++;
+      }
+      u.at   = msgs;
+      u.end  = s;
+      for (j = 0; j < n; j++)
+         if (link_bus_asked_key(&u, &key) && (key >> 1) == from)
+            got[key & 1]++;
+      if (got[0] != want[0] || got[1] != want[1])
+         return false;
+      owed += want[0] + want[1];
+   }
+   return owed == asked;
+}
+
+/* The set of reply-only record k, after its n messages at msgs */
+static bool link_bus_read_owed(link_bus_t *b, struct link_bus_in *in,
+      struct retro_link_port *p, size_t k, const unsigned char *msgs, size_t n)
+{
+   size_t count = (size_t)link_bus_get_u(in, 4);
+   const unsigned char *set;
+   struct link_bus_in t;
+   size_t i, was = 0;
+   if (in->bad || count > (size_t)(in->end - in->at) / LINK_BUS_OWED_RECORD)
+      return false;
+   set   = link_bus_get_bytes(in, count * LINK_BUS_OWED_RECORD);
+   t.at  = set;
+   t.end = in->at;
+   t.bad = false;
+   for (i = 0; i < count; i++)
+   {
+      size_t from    = (size_t)link_bus_get_u(&t, 4);
+      uint64_t at    = link_bus_get_u(&t, 8);
+      uint64_t rate  = link_bus_get_u(&t, 8);
+      unsigned marks = (unsigned)link_bus_get_u(&t, 1);
+      if (from >= in->recs || from == k || from < was || !rate || marks > LINK_BUS_OWED_BITS)
+         return false;
+      was = from;
+      if (in->pass == LINK_BUS_APPLY)
+      {
+         struct link_bus_asked *a = &p->asked[i];
+         a->from    = link_bus_listed(b, in, from);
+         a->at      = at;
+         a->rate    = rate;
+         a->handed  = (marks & LINK_BUS_OWED_HANDED) != 0;
+         a->flipped = (marks & LINK_BUS_OWED_FLIPPED) != 0;
+      }
+   }
+   if (in->pass == LINK_BUS_CHECK)
+      return link_bus_paired(msgs, n, set, count);
+   if (in->pass == LINK_BUS_MAKE)
+   {
+      unsigned cap = count > LINK_BUS_ASKED_RESERVE ? (unsigned)count : LINK_BUS_ASKED_RESERVE;
+      struct link_bus_asked *asked;
+      if (p->asked_cap >= cap)
+         return true;
+      if (!(asked = (struct link_bus_asked*)link_bus_alloc(b, p->asked, cap * sizeof(*asked))))
+         return false;
+      p->asked     = asked;
+      p->asked_cap = cap;
+   }
+   else
+      p->asked_len = (unsigned)count;
    return true;
 }
 
@@ -3298,9 +3822,13 @@ static bool link_bus_read_port(link_bus_t *b, struct link_bus_in *in, size_t k)
    uint64_t stamp     = link_bus_get_u(in, 8);
    uint64_t view_at   = link_bus_get_u(in, 8);
    uint64_t frame[4]  = { 0, 0, 0, 0 }; /* start_local, local, request, target */
-   const unsigned char *protocol, *link_at;
-   size_t plen, links, n, i, views = 0, together = 0;
+   const unsigned char *protocol, *link_at, *msgs;
+   size_t plen, links, n, i, views = 0, together = 0, was = 0;
    unsigned console, port;
+   bool replies;
+   flags  &= in->version == 2 ? RETRO_LINK_PORT_SHARED_MEDIUM
+      : RETRO_LINK_PORT_SHARED_MEDIUM | RETRO_LINK_PORT_REPLY_ONLY;
+   replies = (flags & RETRO_LINK_PORT_REPLY_ONLY) != 0;
    link_bus_row(in, k, &console, &port);
    if (bits & LINK_BUS_REC_PUBLISHED)
       for (i = 0; i < 4; i++)
@@ -3321,9 +3849,11 @@ static bool link_bus_read_port(link_bus_t *b, struct link_bus_in *in, size_t k)
       join_r = link_bus_get_u(in, 8);
       link_bus_get_u(in, 8);
       cut_r  = link_bus_get_u(in, 8);
-      if (     in->bad || other >= in->recs || other == k || !lflags || lflags > LINK_BUS_LINK_BITS
+      if (     in->bad || other >= in->recs || other == k || (i && other <= was)
+            || !lflags || lflags > LINK_BUS_LINK_BITS
             || ((lflags & LINK_BUS_LINK_JOIN) && !join_r) || ((lflags & LINK_BUS_LINK_CUT) && !cut_r))
          return false;
+      was = other;
       if (lflags & LINK_BUS_LINK_VIEW)
          views++;
       if (lflags & LINK_BUS_LINK_TOGETHER)
@@ -3334,6 +3864,9 @@ static bool link_bus_read_port(link_bus_t *b, struct link_bus_in *in, size_t k)
          || memchr(protocol, '\0', plen)
          || views >= LINK_BUS_MAX_BUS_PORTS || together >= LINK_BUS_MAX_BUS_PORTS)
       return false;
+   in->link_at  = link_at;
+   in->links    = links;
+   in->together = together;
    if (in->pass == LINK_BUS_MAKE)
    {
       p = link_bus_find(b, console, port);
@@ -3382,7 +3915,7 @@ static bool link_bus_read_port(link_bus_t *b, struct link_bus_in *in, size_t k)
       p->view_at       = view_at;
       p->grant_valid   = limit == LINK_BUS_LIMIT_GRANT;
       p->published     = (bits & LINK_BUS_REC_PUBLISHED) != 0;
-      p->flags         = flags & RETRO_LINK_PORT_SHARED_MEDIUM;
+      p->flags         = flags;
       p->max_ports     = max_ports;
       p->pending       = pending & (RETRO_LINK_WAKE_MESSAGE | RETRO_LINK_WAKE_TOPOLOGY);
       p->rate          = rate;
@@ -3421,9 +3954,93 @@ static bool link_bus_read_port(link_bus_t *b, struct link_bus_in *in, size_t k)
             p->apart = true;
       }
    }
+   msgs = in->at;
    for (i = 0; i < n; i++)
-      if (!link_bus_read_entry(b, in, p, n))
+      if (!link_bus_read_entry(b, in, p, n, replies))
          return false;
+   return !replies || link_bus_read_owed(b, in, p, k, msgs, n);
+}
+
+/* The next record the links at t name TOGETHER, passing over skip; none
+ * after the last */
+static size_t link_bus_together_next(struct link_bus_in *t, size_t skip, size_t none)
+{
+   while (t->at < t->end)
+   {
+      size_t other = (size_t)link_bus_get_u(t, 4);
+      unsigned f   = (unsigned)link_bus_get_u(t, 2);
+      link_bus_get_bytes(t, LINK_BUS_LINK_RECORD - 6);
+      if ((f & LINK_BUS_LINK_TOGETHER) && other != skip)
+         return other;
+   }
+   return none;
+}
+
+/* Record k, just read, is the first record on its bus, or on one bus with
+ * the records the first is on one with and no others. With the firsts'
+ * TOGETHER links as many as the records after them, the blob's TOGETHER
+ * pairs are the pairs of the buses link_bus_heads makes from them. */
+static bool link_bus_one_bus(link_bus_t *b, struct link_bus_in *in, size_t k)
+{
+   struct link_bus_in mine, first;
+   const unsigned char *at;
+   struct link_bus_firsts *f = in->kept;
+   size_t m, x, links, lo = 0, hi = f->n;
+   mine.at  = in->link_at;
+   mine.end = mine.at + in->links * LINK_BUS_LINK_RECORD;
+   mine.bad = false;
+   if ((m = link_bus_together_next(&mine, in->recs, in->recs)) > k)
+   {
+      if (in->together && f->n < LINK_BUS_LOAD_FIRSTS)
+      {
+         f->rec[f->n]     = k;
+         f->links[f->n++] = in->link_at;
+      }
+      in->firsts += in->together;
+      return true;
+   }
+   while (lo < hi)
+   {
+      size_t mid = lo + (hi - lo) / 2;
+      if (f->rec[mid] < m)
+         lo = mid + 1;
+      else
+         hi = mid;
+   }
+   if (lo < f->n && f->rec[lo] == m)
+   {
+      at        = f->links[lo];
+      first.at  = at - 4;
+      first.end = at;
+      first.bad = false;
+      links     = (size_t)link_bus_get_u(&first, 4);
+   }
+   else
+   {
+      size_t i;
+      first    = *in;
+      first.at = in->ports;
+      for (i = 0; i <= m; i++)
+         if (!link_bus_read_port(b, &first, i))
+            return false;
+      at       = first.link_at;
+      links    = first.links;
+   }
+   first.at  = at;
+   first.end = at + links * LINK_BUS_LINK_RECORD;
+   first.bad = false;
+   for (x = 0; link_bus_together_next(&first, in->recs, in->recs) != in->recs; x++);
+   if (x != in->together)
+      return false;
+   mine.at  = in->link_at;
+   first.at = at;
+   do
+   {
+      x = link_bus_together_next(&first, k, in->recs);
+      if (x != link_bus_together_next(&mine, m, in->recs))
+         return false;
+   } while (x != in->recs);
+   in->others++;
    return true;
 }
 
@@ -3438,15 +4055,18 @@ static bool link_bus_read(link_bus_t *b, struct link_bus_in *in, const void *buf
    in->at  = (const unsigned char*)buf;
    in->end = in->at + len;
    in->bad = false;
-   magic   = link_bus_get_bytes(in, 4);
+   magic       = link_bus_get_bytes(in, 4);
+   in->version = (unsigned)link_bus_get_u(in, 4);
    if (     !magic || memcmp(magic, LINK_BUS_MAGIC, 4)
-         || link_bus_get_u(in, 4) != LINK_BUS_VERSION
+         || in->version < 2 || in->version > LINK_BUS_VERSION
          || link_bus_get_u(in, 4) != b->console_count)
       return false;
    in->recs = (size_t)link_bus_get_u(in, 4);
    cables   = (size_t)link_bus_get_u(in, 4);
+   /* Version 2 has no refusal count, the last */
    for (i = 0; i < LINK_BUS_SAVED_COUNTS; i++)
-      counts[i] = link_bus_get_u(in, 8);
+      counts[i] = in->version == 2 && i == LINK_BUS_SAVED_COUNTS - 1
+         ? 0 : link_bus_get_u(in, 8);
    held_back = link_bus_get_u(in, 1);
    if (held_back > 1 || !(in->cons = link_bus_get_bytes(in, b->console_count)))
       return false;
@@ -3508,10 +4128,13 @@ static bool link_bus_read(link_bus_t *b, struct link_bus_in *in, const void *buf
    }
    if (in->pass == LINK_BUS_CHECK && !link_bus_distinct(b, pairs, cables))
       return false;
+   in->ports = in->at;
    for (i = 0; i < in->recs; i++)
-      if (!link_bus_read_port(b, in, i))
+      if (     !link_bus_read_port(b, in, i)
+            || (in->pass == LINK_BUS_CHECK && !link_bus_one_bus(b, in, i)))
          return false;
-   if (in->bad || in->at != in->end)
+   if (     in->bad || in->at != in->end
+         || (in->pass == LINK_BUS_CHECK && in->firsts != in->others))
       return false;
    if (in->pass == LINK_BUS_APPLY)
    {
@@ -3558,10 +4181,13 @@ static void link_bus_heads(link_bus_t *b)
 bool link_bus_load(link_bus_t *b, const void *buf, size_t len)
 {
    struct link_bus_in in;
+   struct link_bus_firsts kept;
    size_t i;
    if (!b || !buf || link_bus_any_in_frame(b))
       return false;
    memset(&in, 0, sizeof(in));
+   kept.n  = 0;
+   in.kept = &kept;
    in.pass = LINK_BUS_CHECK;
    if (!link_bus_read(b, &in, buf, len))
       return false;
@@ -3602,6 +4228,9 @@ bool link_bus_load(link_bus_t *b, const void *buf, size_t len)
    }
    in.pass = LINK_BUS_APPLY;
    link_bus_read(b, &in, buf, len);
+   b->replies = 0;
+   for (i = 0; i < b->recs_len; i++)
+      b->replies += link_bus_replies(b->recs[i]);
    b->sends       = in.need[LINK_BUS_POOL_ENTRY]; /* above every loaded rank */
    b->journal_len = 0;
    b->journal_gen++;
@@ -3687,6 +4316,27 @@ static void link_bus_dump_entry(struct link_bus_text *t, const struct retro_link
    }
    link_bus_text_add(t, e->seen ? " seen 1 len " : " seen 0 len ");
    link_bus_text_dec(t, e->msg->len);
+   if (e->asked)
+      link_bus_text_add(t, " asked 1");
+   if (e->flipped)
+      link_bus_text_add(t, " flipped 1");
+   link_bus_text_add(t, "\n");
+}
+
+static void link_bus_dump_owed(struct link_bus_text *t, const struct retro_link_port *p,
+      const struct link_bus_asked *a)
+{
+   link_bus_text_add(t, "owed ");
+   link_bus_text_port(t, p);
+   link_bus_text_add(t, " <- ");
+   link_bus_text_port(t, a->from);
+   link_bus_text_add(t, " at ");
+   link_bus_text_tick(t, true, a->at);
+   link_bus_text_add(t, " rate ");
+   link_bus_text_dec(t, a->rate);
+   link_bus_text_add(t, a->handed ? " handed 1" : " handed 0");
+   if (a->flipped)
+      link_bus_text_add(t, " flipped 1");
    link_bus_text_add(t, "\n");
 }
 
@@ -3694,7 +4344,9 @@ static void link_bus_dump_port(struct link_bus_text *t, const link_bus_t *b,
       const struct retro_link_port *p)
 {
    struct link_bus_order order;
+   const struct link_bus_asked *a;
    size_t i;
+   unsigned k = 0;
    link_bus_text_add(t, "port ");
    link_bus_text_port(t, p);
    link_bus_text_add(t, " ");
@@ -3762,6 +4414,9 @@ static void link_bus_dump_port(struct link_bus_text *t, const link_bus_t *b,
    order.e = NULL;
    while (link_bus_step(p, &order))
       link_bus_dump_entry(t, p, order.e, order.rank);
+   i = 0;
+   while ((a = link_bus_owed(b, p, &i, &k)))
+      link_bus_dump_owed(t, p, a);
 }
 
 size_t link_bus_dump(const link_bus_t *b, char *s, size_t len)

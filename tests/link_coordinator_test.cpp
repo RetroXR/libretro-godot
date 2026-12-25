@@ -77,6 +77,8 @@ struct Machine
     std::vector<int> send_on;
     std::mt19937 rng;
     bool jitter = false;
+    // Sends only to answer: one byte back for each message it is handed.
+    bool answers = false;
 
     void Drain()
     {
@@ -89,6 +91,11 @@ struct Machine
             if (!c.Recv(h, &at, nullptr, buf, &len))
                 break;
             got.emplace_back(at, std::vector<uint8_t>(buf, buf + len));
+            if (answers)
+            {
+                const uint8_t b = static_cast<uint8_t>(buf[0] + 100);
+                c.Send(h, std::max(tick + GRAIN, at), RETRO_LINK_BROADCAST, &b, 1);
+            }
         }
     }
 
@@ -1049,6 +1056,73 @@ static void TestPowerCycledRoom()
     }
 }
 
+// ── A port that only answers (RETRO_LINK_PORT_REPLY_ONLY) ───────────────────
+
+struct Asked
+{
+    bool ok = false;
+    bool alone = false;   // the asker ran on while the other stood still
+    std::vector<uint64_t> grants;   // the asker's
+    std::vector<std::pair<uint64_t, std::vector<uint8_t>>> questions, answers;
+};
+
+/// A machine that asks on three frames and one that only answers, with the
+/// flag that says so or without it.
+static Asked AskAndAnswer(bool flag, bool jitter, bool then_alone = false)
+{
+    Asked out;
+    Machine a, b;
+    Machine* const both[] = {&a, &b};
+    for (Machine* m : both)
+    {
+        m->w = Fake();
+        const unsigned flags = flag && m == &b ? RETRO_LINK_PORT_REPLY_ONLY : 0;
+        retro_link_port_info info{0, "gba-joy", "GameCube cable", HZ, 2, flags, 0};
+        const retro_link_port_info* list[] = {&info, nullptr};
+        retro_link_interface iface{};
+        iface.interface_version = RETRO_LINK_INTERFACE_VERSION;
+        iface.ports = list;
+        Xenu::g_test_current = m->w;
+        if (LinkCoordinator::Get().Environment(m->w, &iface))
+            m->h = iface.attach(0, "gba-joy", HZ);
+        m->jitter = jitter;
+        m->rng.seed(m == &a ? 1 : 2);
+    }
+    LinkCoordinator::Get().Connect(a.w, 0, b.w, 0);
+    a.send_on = {3, 4, 10};
+    b.answers = true;
+    out.ok = a.h && b.h && RunAll({&a, &b}, 16);
+    out.grants = a.grants;
+    out.questions = b.got;
+    out.answers = a.got;
+    a.send_on.clear();
+    out.alone = then_alone && out.ok && RunAll({&a}, 3);
+    LinkCoordinator::Get().DropOwner(a.w);
+    LinkCoordinator::Get().DropOwner(b.w);
+    return out;
+}
+
+static void TestReplyOnly()
+{
+    std::printf("T17 a port that only answers holds its peer back only when asked\n");
+    const Asked plain = AskAndAnswer(false, false);
+    const Asked flagged = AskAndAnswer(true, false, true);
+    Check(plain.ok && flagged.ok, "no deadlock");
+    Check(plain.questions.size() == 3 && plain.answers.size() == 3, "three questions, three answers");
+    Check(flagged.questions == plain.questions && flagged.answers == plain.answers,
+          "the flag changes no message and no landing tick");
+    Check(flagged.grants == plain.grants, "nor any grant");
+    Check(flagged.alone, "owed nothing, the asker runs on while the other stands still");
+    bool same = true;
+    for (int run = 0; run < 8 && same; ++run)
+    {
+        const Asked r = AskAndAnswer(true, true);
+        same = r.ok && r.grants == flagged.grants && r.questions == flagged.questions
+            && r.answers == flagged.answers;
+    }
+    Check(same, "8 jittered runs give the same grants and messages");
+}
+
 int main()
 {
     TestSlotsSwapped();   // first: on a bus no other test has used
@@ -1068,6 +1142,7 @@ int main()
     TestPowerOnBarrier();
     TestPowerOnPeerNeverAttaches();
     TestPowerCycledRoom();
+    TestReplyOnly();
     if (g_failures)
     {
         std::printf("%d FAILED\n", g_failures);
