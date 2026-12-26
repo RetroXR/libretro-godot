@@ -530,8 +530,8 @@ void Wrapper::SetMemoryDescriptors(const retro_memory_map* memory_maps)
     for (size_t i = 0; i < count; ++i)
     {
         retro_memory_descriptor descriptor = memory_maps->descriptors[i];
-        // ptr is the core's own allocation and stays valid for the session, so it
-        // is carried across as-is. Only addrspace has to be re-pointed at our copy.
+        // ptr is the core's own allocation, valid until the core sends another map,
+        // so it is carried across as-is. Only addrspace has to be re-pointed at our copy.
         descriptor.addrspace = m_memory_addrspaces[i].empty()
             ? nullptr : m_memory_addrspaces[i].c_str();
         m_memory_descriptors.push_back(descriptor);

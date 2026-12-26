@@ -81,6 +81,7 @@ void RetroAchievements::SetEnabled(bool enabled)
             m_memory_initialized = false;
         }
         m_session_owner = nullptr;
+        m_game_begun = false;
         m_pending.clear();
         // Dropping the requests strands whatever step was going to receive them,
         // and the state each was carrying is ours to free.
@@ -438,6 +439,7 @@ void RetroAchievements::BeginLoadGame(Wrapper* wrapper, const std::string& file_
         return;
     }
     m_memory_initialized = true;
+    m_game_begun = true;
 
     // Disc cores never read the ROM into a buffer, so data is null and rc_hash
     // opens the path itself; cartridge cores hand over the bytes already resident.
@@ -505,11 +507,37 @@ void RetroAchievements::UnloadGame(Wrapper* wrapper)
         return;
 
     rc_client_unload_game(m_client);
+    m_game_begun = false;
     if (m_memory_initialized)
     {
         rc_libretro_memory_destroy(&m_memory_regions);
         m_memory_initialized = false;
     }
+}
+
+void RetroAchievements::RefreshMemory(Wrapper* wrapper)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    if (m_client == nullptr || m_session_owner != wrapper || !m_game_begun)
+        return;
+
+    const uint8_t* before = m_memory_regions.data[0];
+    const size_t size_before = m_memory_regions.total_size;
+    const retro_memory_map memory_map = wrapper->GetMemoryMap();
+    m_memory_initialized = rc_libretro_memory_init(&m_memory_regions, &memory_map,
+        GetCoreMemoryInfo, m_console_id) != 0;
+    // With no RAM, DoFrame stands still until a later refresh finds some.
+    if (!m_memory_initialized)
+        LogWarning("RetroAchievements: the core has no readable memory now; achievements wait for it");
+    else if (before != m_memory_regions.data[0] || size_before != m_memory_regions.total_size)
+        Log("RetroAchievements: the core moved its memory; reading it at its new address");
+}
+
+void RetroAchievements::SuspendMemory(Wrapper* wrapper)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    if (m_session_owner == wrapper)
+        m_memory_initialized = false;
 }
 
 void RetroAchievements::DoFrame(Wrapper* wrapper)

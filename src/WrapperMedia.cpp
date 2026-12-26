@@ -4,6 +4,7 @@
 
 #include "LinkCoordinator.hpp"
 #include "Libretro.hpp"
+#include "RetroAchievements.hpp"
 #include "Debug.hpp"
 
 using namespace godot;
@@ -292,6 +293,18 @@ void Wrapper::ApplyScheduledDiscOps(int64_t frame)
     EmitDiskInfo();
 }
 
+/// Emulation thread: retro_reset, with the achievements kept off the core's RAM
+/// while it has none. The core may map it somewhere else, and not every core says so.
+void Wrapper::ResetCore()
+{
+    RetroAchievements* ra = RetroAchievements::GetSingleton();
+    if (ra)
+        ra->SuspendMemory(this);
+    m_core->retro_reset();
+    if (ra)
+        ra->RefreshMemory(this);
+}
+
 /// Emulation thread: apply every front-panel reset due at this confirmed frame.
 /// Rollback never crosses the boundary: the scheduler stalls until confirmation,
 /// then the pre-reset history is discarded before the new anchor is serialized.
@@ -307,7 +320,7 @@ void Wrapper::ApplyScheduledResets(int64_t frame)
     if (count == 0 || !m_core || !m_core->retro_reset)
         return;
     for (size_t i = 0; i < count; ++i)
-        m_core->retro_reset();
+        ResetCore();
     LinkCoordinator::Get().Renumbered(this);
     m_np_states.clear();
     m_np_used.clear();

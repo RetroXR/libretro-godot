@@ -5,6 +5,7 @@
 
 #include "LinkCoordinator.hpp"
 #include "Wrapper.hpp"
+#include "RetroAchievements.hpp"
 #include "N64SaveRegions.hpp"
 #include "Debug.hpp"
 #include "InputHandler.hpp"
@@ -626,7 +627,11 @@ bool EnvironmentHandler::SetMemoryMaps(const retro_memory_map* memory_maps)
 {
     Wrapper* wrapper = Wrapper::GetCurrentThreadWrapper();
     if (wrapper)
+    {
         wrapper->SetMemoryDescriptors(memory_maps);
+        if (RetroAchievements* ra = RetroAchievements::GetSingleton())
+            ra->RefreshMemory(wrapper);
+    }
     return true;
 }
 

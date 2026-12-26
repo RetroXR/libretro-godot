@@ -113,6 +113,14 @@ public:
                        const uint8_t* data, size_t data_size);
     void UnloadGame(Wrapper* wrapper);
 
+    /// Look the core's RAM up again. A core may map it somewhere else on a reset,
+    /// or when it boots another program, and the old address is then unmapped:
+    /// reading it is a crash. Emulation thread, after a reset and whenever the
+    /// core sends a memory map. Does nothing before BeginLoadGame.
+    void RefreshMemory(Wrapper* wrapper);
+    /// Read nothing until the next RefreshMemory. The main thread reads too (Idle).
+    void SuspendMemory(Wrapper* wrapper);
+
     /// One emulated frame elapsed. Emulation thread. Must not be called for
     /// netplay rollback replays, since those frames are speculative and re-run.
     void DoFrame(Wrapper* wrapper);
@@ -150,6 +158,9 @@ private:
     rc_client_t* m_client = nullptr;
     rc_libretro_memory_regions_t m_memory_regions = {};
     bool m_memory_initialized = false;
+    /// A game's identification was started, so its memory is worth looking up.
+    /// Outlives m_memory_initialized, which goes false while there is no RAM.
+    bool m_game_begun = false;
 
     /// Guards every rc_client_* entry point. Recursive because rc_client invokes
     /// our callbacks synchronously from inside calls we make while holding it:

@@ -574,6 +574,7 @@ public:
     void EmitDiskInfo();
     void ApplyScheduledDiscOps(int64_t frame);
     void ApplyScheduledLinkOps(int64_t frame);
+    void ResetCore();
     void ApplyScheduledResets(int64_t frame);
 
     struct DiscOp

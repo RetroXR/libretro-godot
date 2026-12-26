@@ -104,7 +104,7 @@ void EmuThreadCommandReset::Execute(Wrapper& wrapper)
 {
     if (wrapper.m_core && wrapper.m_core->retro_reset)
     {
-        wrapper.m_core->retro_reset();
+        wrapper.ResetCore();
         LinkCoordinator::Get().Renumbered(&wrapper);
     }
     else
