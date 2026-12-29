@@ -97,6 +97,10 @@ public:
     /// peripheral rather than to the controller writing the port's mask.
     void SetJoypadExtraButtons(uint32_t port, uint16_t buttons);
     void ClearJoypadExtraButtons();
+    /// How far L2 and R2 are pulled, 0 to 0x7fff. A core asking for a button as an analog one
+    /// (RETRO_DEVICE_INDEX_ANALOG_BUTTON) gets this, or the button in full where it is 0.
+    void SetAnalogTriggers(uint32_t port, int16_t l2, int16_t r2);
+    void ClearAnalogTriggers();
 
     void SetMousePosition(uint32_t port, int16_t x, int16_t y);
     uint16_t GetMouseX(uint32_t port);
@@ -213,6 +217,7 @@ private:
     std::unordered_map<uint32_t, uint32_t> m_joypad_buttons;
     // Not in NetplayState: cleared when netplay starts, refused on its ports.
     std::unordered_map<uint32_t, uint16_t> m_joypad_extra;
+    std::unordered_map<uint32_t, std::array<int16_t, 2>> m_analog_triggers;   // the same
 
     std::unordered_map<uint32_t, int16_t> m_mouse_x;
     std::unordered_map<uint32_t, int16_t> m_mouse_y;

@@ -324,6 +324,7 @@ public:
 
     /// Per-port joypad input. Called from GDScript by physical retro controller objects.
     void SetJoypadState(int port, int button_mask, int analog_lx, int analog_ly, int analog_rx, int analog_ry);
+    void SetJoypadTriggers(int port, int l2, int r2);
     /// Non-consuming view of the buffered joypad state:
     /// [buttons, left_x, left_y, right_x, right_y].
     godot::PackedInt32Array PeekJoypadState(int port) const;

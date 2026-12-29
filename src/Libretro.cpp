@@ -312,6 +312,11 @@ void Libretro::SetLightgunButton(int port, int button_id, bool pressed)
     m_wrapper->SetLightgunButton(static_cast<uint32_t>(port), button_id, pressed);
 }
 
+void Libretro::SetJoypadTriggers(int port, int l2, int r2)
+{
+    m_wrapper->SetJoypadTriggers(static_cast<uint32_t>(port), static_cast<int16_t>(l2), static_cast<int16_t>(r2));
+}
+
 void Libretro::SetJoypadState(int port, int button_mask, int analog_lx, int analog_ly, int analog_rx, int analog_ry)
 {
     m_wrapper->SetJoypadState(
@@ -1027,6 +1032,7 @@ void Libretro::_bind_methods()
     ClassDB::bind_method(D_METHOD("SetLightgunIsOffscreen", "port", "offscreen"), &Libretro::SetLightgunIsOffscreen);
     ClassDB::bind_method(D_METHOD("SetLightgunButton", "port", "button_id", "pressed"), &Libretro::SetLightgunButton);
     ClassDB::bind_method(D_METHOD("SetJoypadState", "port", "button_mask", "analog_lx", "analog_ly", "analog_rx", "analog_ry"), &Libretro::SetJoypadState);
+    ClassDB::bind_method(D_METHOD("SetJoypadTriggers", "port", "l2", "r2"), &Libretro::SetJoypadTriggers);
     ClassDB::bind_method(D_METHOD("PeekJoypadState", "port"), &Libretro::PeekJoypadState);
     ClassDB::bind_method(D_METHOD("SetMouseState", "port", "dx", "dy", "buttons"), &Libretro::SetMouseState);
     ClassDB::bind_method(D_METHOD("SetKeyState", "port", "keycode", "down", "character"), &Libretro::SetKeyState);

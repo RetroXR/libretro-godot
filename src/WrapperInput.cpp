@@ -423,6 +423,14 @@ void Wrapper::SetJoypadState(uint32_t port, uint32_t button_mask, int16_t analog
     m_input_handler->SetAnalogRight(port, analog_rx, analog_ry);
 }
 
+void Wrapper::SetJoypadTriggers(uint32_t port, int16_t l2, int16_t r2)
+{
+    // Netplay carries the buttons alone: there a trigger is its button.
+    if (!m_input_handler || IsNetplayPortManaged(port))
+        return;
+    m_input_handler->SetAnalogTriggers(port, l2, r2);
+}
+
 godot::PackedInt32Array Wrapper::PeekJoypadState(uint32_t port) const
 {
     godot::PackedInt32Array out;

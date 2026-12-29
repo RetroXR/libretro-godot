@@ -211,6 +211,18 @@ void InputHandler::SetJoypadExtraButtons(uint32_t port, uint16_t buttons)
     m_joypad_extra[port] = buttons;
 }
 
+void InputHandler::SetAnalogTriggers(uint32_t port, int16_t l2, int16_t r2)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_state_mutex);
+    m_analog_triggers[port] = {l2, r2};
+}
+
+void InputHandler::ClearAnalogTriggers()
+{
+    std::lock_guard<std::recursive_mutex> lock(m_state_mutex);
+    m_analog_triggers.clear();
+}
+
 void InputHandler::ClearJoypadExtraButtons()
 {
     std::lock_guard<std::recursive_mutex> lock(m_state_mutex);
@@ -776,6 +788,22 @@ int16_t InputHandler::ProcessAnalogDevice(uint32_t port, uint32_t index, uint32_
                 default:
                     return 0;
             }
+        case RETRO_DEVICE_INDEX_ANALOG_BUTTON:
+        {
+            if (id >= RETRO_DEVICE_ID_JOYPAD_MASK)
+                return 0;
+            if (id == RETRO_DEVICE_ID_JOYPAD_L2 || id == RETRO_DEVICE_ID_JOYPAD_R2)
+            {
+                const auto pulled = m_analog_triggers.find(port);
+                if (pulled != m_analog_triggers.end())
+                {
+                    const int16_t value = pulled->second[id == RETRO_DEVICE_ID_JOYPAD_R2 ? 1 : 0];
+                    if (value != 0)
+                        return value;
+                }
+            }
+            return ProcessJoypadDevice(port, id) != 0 ? 0x7fff : 0;
+        }
         default:
             return 0;
     }
