@@ -37,7 +37,7 @@ namespace Xenu
 {
 class NfcReader
 {
-public:
+  public:
     /// The smallest dump served: an NTAG215, as the PR's backend skips smaller.
     static constexpr size_t kMinBytes = 540;
     /// What a tag reports as its size: NTAG215's whole memory.
@@ -53,12 +53,18 @@ public:
         std::vector<uint8_t> bytes;
         if (!ReadFile(path, bytes))
         {
-            if (error) *error = "cannot be read";
+            if (error)
+            {
+                *error = "cannot be read";
+            }
             return false;
         }
         if (bytes.size() < kMinBytes)
         {
-            if (error) *error = std::to_string(bytes.size()) + " bytes, smaller than a tag";
+            if (error)
+            {
+                *error = std::to_string(bytes.size()) + " bytes, smaller than a tag";
+            }
             return false;
         }
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -121,9 +127,13 @@ public:
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (!m_scanning)
+        {
             return RETRO_NFC_STATUS_IDLE;
+        }
         if (!m_has_tag)
+        {
             return RETRO_NFC_STATUS_SCANNING;
+        }
         if (m_reswap)
         {
             m_reswap = false;
@@ -138,7 +148,9 @@ public:
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (!info || !Present())
+        {
             return false;
+        }
         std::memset(info->uid, 0, sizeof(info->uid));
         info->uid[0] = m_bytes[0];
         info->uid[1] = m_bytes[1];
@@ -151,7 +163,9 @@ public:
         info->type = RETRO_NFC_TAG_TYPE_NTAG215;
         info->mem_size = static_cast<unsigned>(std::min<size_t>(m_bytes.size(), kNtag215Bytes));
         if (version >= 5)
+        {
             info->caps = RETRO_NFC_CAP_NTAG;
+        }
         return true;
     }
 
@@ -159,7 +173,9 @@ public:
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (!buf || !Present() || offset > m_bytes.size())
+        {
             return -1;
+        }
         len = static_cast<unsigned>(std::min<size_t>(len, m_bytes.size() - offset));
         std::memcpy(buf, m_bytes.data() + offset, len);
         return static_cast<int>(len);
@@ -172,18 +188,25 @@ public:
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (!buf || !Present() || offset > m_bytes.size())
+        {
             return -1;
+        }
         len = static_cast<unsigned>(std::min<size_t>(len, m_bytes.size() - offset));
         std::vector<uint8_t> next = m_bytes;
         std::memcpy(next.data() + offset, buf, len);
         if (!WriteFile(m_path, next))
+        {
             return -1;
+        }
         m_bytes = std::move(next);
-        if (path_out) *path_out = m_path;
+        if (path_out)
+        {
+            *path_out = m_path;
+        }
         return static_cast<int>(len);
     }
 
-private:
+  private:
     bool Present() const { return m_scanning && m_has_tag; }
 
     static std::filesystem::path Utf8Path(const std::string& path)
@@ -197,7 +220,9 @@ private:
     {
         std::ifstream in(Utf8Path(path), std::ios::binary);
         if (!in)
+        {
             return false;
+        }
         out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         return !in.bad();
     }
@@ -206,7 +231,9 @@ private:
     {
         std::ofstream out(Utf8Path(path), std::ios::binary | std::ios::trunc);
         if (!out)
+        {
             return false;
+        }
         out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         out.flush();
         return static_cast<bool>(out);

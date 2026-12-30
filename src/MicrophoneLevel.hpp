@@ -23,13 +23,13 @@ namespace Xenu
 // that precise.
 struct MicrophoneLevel
 {
-    float rms  = 0.0f;
+    float rms = 0.0f;
     float peak = 0.0f;
 };
 
 class MicrophoneLevelMeter
 {
-public:
+  public:
     // Rumble, handling noise and a capture chain's DC offset all live below
     // this; speech does not.
     static constexpr double k_highpass_hz = 80.0;
@@ -40,25 +40,31 @@ public:
     {
         MicrophoneLevel level;
         if (interleaved == nullptr || frame_count == 0)
+        {
             return level;
+        }
         if (!std::isfinite(rate) || rate <= 0.0)
+        {
             return level;
+        }
         gain = std::isfinite(gain) ? std::clamp(gain, 0.0f, 64.0f) : 0.0f;
         if (gain == 0.0f)
+        {
             return level;
+        }
 
-        const double rc    = 1.0 / (6.283185307179586 * k_highpass_hz);
+        const double rc = 1.0 / (6.283185307179586 * k_highpass_hz);
         const double alpha = rc / (rc + 1.0 / rate);
 
-        double prev_in  = static_cast<double>(interleaved[0] + interleaved[1]) * 0.5;
+        double prev_in = static_cast<double>(interleaved[0] + interleaved[1]) * 0.5;
         double prev_out = 0.0;
-        double sum      = 0.0;
-        double peak     = 0.0;
+        double sum = 0.0;
+        double peak = 0.0;
         for (size_t i = 0; i < frame_count; ++i)
         {
-            const double in  = static_cast<double>(interleaved[i * 2] + interleaved[i * 2 + 1]) * 0.5;
+            const double in = static_cast<double>(interleaved[i * 2] + interleaved[i * 2 + 1]) * 0.5;
             const double out = alpha * (prev_out + in - prev_in);
-            prev_in  = in;
+            prev_in = in;
             prev_out = out;
             sum += out * out;
             peak = std::max(peak, std::abs(out));
@@ -66,8 +72,10 @@ public:
 
         const double rms = std::sqrt(sum / static_cast<double>(frame_count));
         if (!std::isfinite(rms) || !std::isfinite(peak))
+        {
             return level;
-        level.rms  = static_cast<float>(rms) * gain;
+        }
+        level.rms = static_cast<float>(rms) * gain;
         level.peak = static_cast<float>(peak) * gain;
         return level;
     }

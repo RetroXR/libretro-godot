@@ -20,7 +20,10 @@ static int g_failures = 0;
 static void Check(bool ok, const char* what)
 {
     std::printf("  %s  %s\n", ok ? "PASS" : "FAIL", what);
-    if (!ok) ++g_failures;
+    if (!ok)
+    {
+        ++g_failures;
+    }
 }
 
 static std::string Dump(const char* name, size_t size, uint8_t seed)
@@ -28,9 +31,11 @@ static std::string Dump(const char* name, size_t size, uint8_t seed)
     const std::filesystem::path p = std::filesystem::temp_directory_path() / name;
     std::vector<uint8_t> bytes(size);
     for (size_t i = 0; i < size; ++i)
+    {
         bytes[i] = static_cast<uint8_t>(seed + i);
-    std::ofstream(p, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()),
-        static_cast<std::streamsize>(bytes.size()));
+    }
+    std::ofstream(p, std::ios::binary)
+        .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     return p.string();
 }
 
@@ -87,7 +92,7 @@ static void TestInfoAndRead()
     Check(info.type == RETRO_NFC_TAG_TYPE_NTAG215, "an NTAG215");
     Check(info.mem_size == 540, "540 bytes even from a 572-byte dump");
     Check(info.uid_len == 7 && info.uid[0] == 3 && info.uid[2] == 5 && info.uid[3] == 7 && info.uid[6] == 10,
-        "UID from bytes 0-2 and 4-7");
+          "UID from bytes 0-2 and 4-7");
     info.caps = 0xdead;
     r.TagInfo(&info, 1);
     Check(info.caps == 0xdead, "version 1 leaves caps alone (the core's struct may not have it)");
@@ -114,7 +119,7 @@ static void TestWrite()
     Check(written == a, "names the file it wrote");
     const auto disk = Load(a);
     Check(disk.size() == 540 && disk[16] == 0xAA && disk[19] == 0xDD && disk[15] == 15 && disk[20] == 20,
-        "the dump on disk has the save and nothing else changed");
+          "the dump on disk has the save and nothing else changed");
     uint8_t back[4]{};
     r.Read(16, back, 4);
     Check(back[0] == 0xAA && back[3] == 0xDD, "and the reader reads it back");

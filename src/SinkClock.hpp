@@ -36,7 +36,7 @@ struct SinkClock
     /// time_point is not lock-free on every ABI we build for. A zero stamp means
     /// nothing has been published yet. The stamp is stored last, with release, so
     /// a non-zero one guarantees the brake beside it is the one measured with it.
-    std::atomic<double>  brake_ms{0.0};
+    std::atomic<double> brake_ms{0.0};
     std::atomic<int64_t> sampled_at_ns{0};
 
     /// Whether the sink behind this is one a brake can be read from: a voice ring
@@ -67,7 +67,9 @@ struct SinkClock
     {
         const double age_ms = AgeMs(now_ns);
         if (age_ms < 0.0)
+        {
             return 0.0;
+        }
         const double left = brake_ms.load(std::memory_order_relaxed) - age_ms;
         return left > 0.0 ? left : 0.0;
     }
@@ -76,8 +78,7 @@ struct SinkClock
     bool Votes(int64_t now_ns) const
     {
         const double age_ms = AgeMs(now_ns);
-        return age_ms >= 0.0 && age_ms <= k_vote_max_age_ms
-            && paces.load(std::memory_order_relaxed);
+        return age_ms >= 0.0 && age_ms <= k_vote_max_age_ms && paces.load(std::memory_order_relaxed);
     }
 };
 }

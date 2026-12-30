@@ -10,7 +10,7 @@ namespace Xenu
 {
 class LogHandler
 {
-public:
+  public:
     bool GetLogInterface(retro_log_callback* callback);
     static void LogInterfaceLog(retro_log_level level, const char* fmt, ...);
 
@@ -21,7 +21,7 @@ public:
     std::string RecentErrors(size_t max_lines = 3) const;
     void ClearRecentErrors();
 
-private:
+  private:
     retro_log_level m_log_level = RETRO_LOG_WARN;
     void NoteError(const std::string& line);
 

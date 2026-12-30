@@ -9,15 +9,14 @@
 
 namespace Xenu
 {
-CameraHandler::CameraHandler(Wrapper& wrapper)
-    : m_wrapper(wrapper)
-{
-}
+CameraHandler::CameraHandler(Wrapper& wrapper) : m_wrapper(wrapper) {}
 
 bool CameraHandler::GetCameraInterface(retro_camera_callback* callback)
 {
     if (!callback)
+    {
         return false;
+    }
 
     // A picture is handed over as memory. A core that can only take a GL texture
     // gets a refusal it can act on, rather than a camera that never delivers.
@@ -28,7 +27,7 @@ bool CameraHandler::GetCameraInterface(retro_camera_callback* callback)
         return false;
     }
 
-    const unsigned width  = callback->width ? callback->width : k_default_width;
+    const unsigned width = callback->width ? callback->width : k_default_width;
     const unsigned height = callback->height ? callback->height : k_default_height;
     if (width > k_max_side || height > k_max_side)
     {
@@ -36,14 +35,14 @@ bool CameraHandler::GetCameraInterface(retro_camera_callback* callback)
         return false;
     }
 
-    m_frame         = callback->frame_raw_framebuffer;
-    m_initialized   = callback->initialized;
+    m_frame = callback->frame_raw_framebuffer;
+    m_initialized = callback->initialized;
     m_deinitialized = callback->deinitialized;
-    m_announced     = false;
+    m_announced = false;
     m_stream.Configure(width, height);
 
     callback->start = &Start;
-    callback->stop  = &Stop;
+    callback->stop = &Stop;
     Log("Camera offered at " + std::to_string(width) + "x" + std::to_string(height));
     return true;
 }
@@ -59,7 +58,9 @@ bool CameraHandler::Start()
     // Said once a run: mGBA starts it again for every photograph it is asked for
     // before a picture has arrived.
     if (wrapper->m_camera_handler->m_stream.Start())
+    {
         LogOK("Camera started");
+    }
     return true;
 }
 
@@ -68,44 +69,56 @@ void CameraHandler::Stop()
     // Not an error with nothing started: mGBA stops the camera as EVERY Game Boy
     // game unloads, whether or not it was a Game Boy Camera.
     if (Wrapper* wrapper = Wrapper::GetCurrentThreadWrapper())
+    {
         wrapper->m_camera_handler->m_stream.Stop();
+    }
 }
 
 void CameraHandler::NotifyInitialized()
 {
     if (!m_frame || m_announced)
+    {
         return;
+    }
     m_announced = true;
     if (m_initialized)
+    {
         m_initialized();
+    }
 }
 
 void CameraHandler::NotifyDeinitialized()
 {
     if (m_announced && m_deinitialized)
+    {
         m_deinitialized();
+    }
     m_announced = false;
 }
 
 void CameraHandler::DeliverPending()
 {
     if (m_frame)
+    {
         m_stream.Deliver(Silenced(), m_frame);
+    }
 }
 
 void CameraHandler::Detach()
 {
-    m_frame         = nullptr;
-    m_initialized   = nullptr;
+    m_frame = nullptr;
+    m_initialized = nullptr;
     m_deinitialized = nullptr;
-    m_announced     = false;
+    m_announced = false;
     m_stream.Stop();
 }
 
 bool CameraHandler::Push(const godot::PackedByteArray& rgba, unsigned width, unsigned height)
 {
     if (Silenced())
+    {
         return false;
+    }
     return m_stream.Push(rgba.ptr(), static_cast<size_t>(rgba.size()), width, height);
 }
 
@@ -137,8 +150,7 @@ void CameraHandler::Reset()
 
 bool CameraHandler::Silenced() const
 {
-    return m_suspended.load(std::memory_order_acquire)
-        || m_wrapper.m_netplay_enabled.load(std::memory_order_acquire)
-        || m_wrapper.m_np_rollback.load(std::memory_order_acquire);
+    return m_suspended.load(std::memory_order_acquire) || m_wrapper.m_netplay_enabled.load(std::memory_order_acquire) ||
+           m_wrapper.m_np_rollback.load(std::memory_order_acquire);
 }
 }

@@ -8,7 +8,8 @@
 #include "Libretro.hpp"
 #include "Debug.hpp"
 
-extern "C" {
+extern "C"
+{
 #include <audio/audio_resampler.h>
 }
 
@@ -33,8 +34,8 @@ constexpr double k_brake_sample_max_age_ms = 100.0;
 /// Nanoseconds on the steady clock, the form SinkClock keeps its stamp in.
 int64_t SteadyNowNs()
 {
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
 }
 }
 
@@ -50,20 +51,24 @@ void AudioHandler::SampleCallback(int16_t left, int16_t right)
     // Rollback replay: this frame's audio already played on the first
     // (mispredicted) run, so re-emitting it would double up.
     if (instance->IsNetplayReplaying())
+    {
         return;
+    }
 
     instance->m_audio_handler->m_frames_produced.fetch_add(1, std::memory_order_relaxed);
 
     // Single-sample path: too short to resample meaningfully, and cores that
     // use it are rare. Push straight through at the core's rate.
-    const float frame[2] = { left / 32768.0f, right / 32768.0f };
+    const float frame[2] = {left / 32768.0f, right / 32768.0f};
     instance->m_audio_handler->PushFrames(frame, 1);
 }
 
 size_t AudioHandler::SampleBatchCallback(const int16_t* data, size_t frames)
 {
     if (!data)
+    {
         return frames;
+    }
 
     auto instance = Wrapper::GetCurrentThreadWrapper();
     if (!instance)
@@ -76,12 +81,16 @@ size_t AudioHandler::SampleBatchCallback(const int16_t* data, size_t frames)
 
     // Rollback replay: drop re-run audio (already played on the first run).
     if (instance->IsNetplayReplaying())
+    {
         return frames;
+    }
 
     // Emulated-time clock, counted at the core's rate, so before resampling.
     std::lock_guard<std::recursive_mutex> processing_lock(self->m_sink_mutex);
     if (!self->m_accept_audio.load(std::memory_order_relaxed))
+    {
         return frames;
+    }
     self->m_frames_produced.fetch_add(frames, std::memory_order_relaxed);
 
     // Sink depth drives both the occupancy the core is told about and the rate trim
@@ -93,10 +102,14 @@ size_t AudioHandler::SampleBatchCallback(const int16_t* data, size_t frames)
     {
         uint32_t occupancy = static_cast<uint32_t>(100.0f * static_cast<float>(queued) / static_cast<float>(total));
         if (occupancy > 100)
+        {
             occupancy = 100;
+        }
         self->m_audio_buffer_occupancy.store(occupancy, std::memory_order_relaxed);
         if (total > self->m_audio_buffer_total_frames)
+        {
             self->m_audio_buffer_total_frames = total;
+        }
     }
 
     // Dynamic rate control. The pacing brake is one-sided (it only ever holds the
@@ -113,16 +126,22 @@ size_t AudioHandler::SampleBatchCallback(const int16_t* data, size_t frames)
         const double target = static_cast<double>(self->m_sink_target_frames);
         double direction = (target - static_cast<double>(queued)) / target;
         if (direction > 1.0)
+        {
             direction = 1.0;
+        }
         else if (direction < -1.0)
+        {
             direction = -1.0;
+        }
         drc_adjust = 1.0 + k_drc_max_delta * direction;
     }
 
     // s16 interleaved -> float interleaved.
     self->m_in_float.resize(frames * 2);
     for (size_t i = 0; i < frames * 2; ++i)
+    {
         self->m_in_float[i] = data[i] / 32768.0f;
+    }
 
     if (self->m_resampler_backend && self->m_resampler)
     {
@@ -136,10 +155,10 @@ size_t AudioHandler::SampleBatchCallback(const int16_t* data, size_t frames)
         self->m_out_float.resize(cap * 2);
 
         struct resampler_data rd = {};
-        rd.data_in      = self->m_in_float.data();
-        rd.data_out     = self->m_out_float.data();
+        rd.data_in = self->m_in_float.data();
+        rd.data_out = self->m_out_float.data();
         rd.input_frames = frames;
-        rd.ratio        = ratio;
+        rd.ratio = ratio;
         self->m_resampler_backend->process(self->m_resampler, &rd);
         self->PushFrames(self->m_out_float.data(), rd.output_frames);
     }
@@ -159,17 +178,23 @@ size_t AudioHandler::SampleBatchCallback(const int16_t* data, size_t frames)
 void AudioHandler::PushFrames(const float* interleaved, size_t frames)
 {
     if (frames == 0 || !m_accept_audio.load(std::memory_order_acquire))
+    {
         return;
+    }
 
     std::lock_guard<std::recursive_mutex> lock(m_sink_mutex);
     if (!m_accept_audio.load(std::memory_order_relaxed))
+    {
         return;
+    }
 
     if (m_use_sdk)
     {
         Object* mx = LiveMx();
         if (mx == nullptr || m_voice_l < 0)
+        {
             return;
+        }
         FillPushBuffer(interleaved, frames);
         // Here, and not before the resampler: this point is already past the rate
         // conversion and the DRC rate trim, and Dolphin found a block decoder and
@@ -188,28 +213,36 @@ void AudioHandler::PushFrames(const float* interleaved, size_t frames)
                     {
                         const int front = static_cast<int>(mx->call("voice_frames_available", m_voice_l));
                         if (front > 0)
+                        {
                             m_discrete->call("push_silence", front);
+                        }
                     }
                 }
                 for (int ch = 0; ch < k_surround_channels; ++ch)
                 {
                     if (m_surround_voices[ch] >= 0)
+                    {
                         mx->call("push_voice_frames", m_surround_voices[ch], m_decoded[ch]);
+                    }
                 }
                 if (m_discrete.is_valid())
+                {
                     m_discrete->call("push", m_decoded);
+                }
                 return;
             }
             // A decoder that answered with the wrong shape is a bug, not a
             // reason to go quiet: fall through to stereo.
         }
         mx->call("push_stereo_frames", m_voice_l, m_voice_r, m_push_buf,
-                   m_channel_mode.load(std::memory_order_relaxed));
+                 m_channel_mode.load(std::memory_order_relaxed));
         return;
     }
 
     if (m_audio_stream_generator_playback.is_null())
+    {
         return;
+    }
 
     // One push_buffer rather than a push_frame per sample-frame. Each push_frame
     // is a ptrcall across the GDExtension boundary, so a 44.1 kHz core was making
@@ -237,7 +270,9 @@ void AudioHandler::FillStereoBuffer(PackedVector2Array& buf, const float* interl
     // this cannot become a grow-only buffer without slicing, which would
     // allocate the saving straight back.
     if (static_cast<size_t>(buf.size()) != frames)
+    {
         buf.resize(static_cast<int64_t>(frames));
+    }
 
     Vector2* dst = buf.ptrw();
 
@@ -252,28 +287,38 @@ void AudioHandler::FillStereoBuffer(PackedVector2Array& buf, const float* interl
     else
     {
         for (size_t i = 0; i < frames; ++i)
+        {
             dst[i] = Vector2(interleaved[i * 2], interleaved[i * 2 + 1]);
+        }
     }
 }
 
 uint32_t AudioHandler::QueuedFrames() const
 {
     if (!m_accept_audio.load(std::memory_order_acquire))
+    {
         return 0;
+    }
     std::lock_guard<std::recursive_mutex> lock(m_sink_mutex);
     if (!m_accept_audio.load(std::memory_order_relaxed))
+    {
         return 0;
+    }
 
     if (m_use_sdk)
     {
         Object* mx = LiveMx();
         if (mx == nullptr || m_voice_l < 0)
+        {
             return 0;
+        }
         const int q = static_cast<int>(mx->call("voice_frames_available", m_voice_l));
         return q > 0 ? static_cast<uint32_t>(q) : 0;
     }
     if (m_audio_stream_generator_playback.is_null())
+    {
         return 0;
+    }
     const int32_t avail = m_audio_stream_generator_playback->get_frames_available();
     const uint32_t total = m_audio_buffer_total_frames;
     return (avail >= 0 && total > static_cast<uint32_t>(avail)) ? total - static_cast<uint32_t>(avail) : 0;
@@ -282,23 +327,33 @@ uint32_t AudioHandler::QueuedFrames() const
 double AudioHandler::MeasureBrakeMs() const
 {
     if (m_mix_rate <= 0.0)
+    {
         return 0.0;
+    }
     if (!m_accept_audio.load(std::memory_order_acquire))
+    {
         return 0.0;
+    }
 
     std::lock_guard<std::recursive_mutex> lock(m_sink_mutex);
     if (!m_accept_audio.load(std::memory_order_relaxed))
+    {
         return 0.0;
+    }
 
     if (m_use_sdk)
     {
         Object* mx = LiveMx();
         if (mx == nullptr || m_voice_l < 0)
+        {
             return 0.0;
+        }
         // The voice reports what it still wants against its own target fill, so the
         // target lives in one place rather than being restated here.
         if (static_cast<int>(mx->call("voice_frames_wanted", m_voice_l)) > 0)
+        {
             return 0.0;
+        }
 
         const int queued = static_cast<int>(mx->call("voice_frames_available", m_voice_l));
         const double over = static_cast<double>(queued) - static_cast<double>(m_sink_target_frames);
@@ -306,16 +361,19 @@ double AudioHandler::MeasureBrakeMs() const
     }
 
     if (m_audio_stream_generator_playback.is_null())
+    {
         return 0.0;
+    }
 
     // The generator has no target of its own; treat its whole buffer as the target
     // and wait out whatever sits above the half mark.
     const int32_t avail = m_audio_stream_generator_playback->get_frames_available();
     if (avail > 0)
+    {
         return 0.0;
+    }
     return 500.0 * static_cast<double>(m_audio_buffer_total_frames) / m_mix_rate;
 }
-
 
 void AudioHandler::PublishBrake()
 {
@@ -327,9 +385,13 @@ void AudioHandler::PublishBrake()
 double AudioHandler::MsUntilSinkWantsFrames() const
 {
     if (m_mix_rate <= 0.0)
+    {
         return 0.0;
+    }
     if (!m_accept_audio.load(std::memory_order_acquire))
+    {
         return 0.0;
+    }
 
     const int64_t now_ns = SteadyNowNs();
     const double age_ms = m_clock->AgeMs(now_ns);
@@ -338,7 +400,9 @@ double AudioHandler::MsUntilSinkWantsFrames() const
     // value from re-braking at full strength on every pass and starving the
     // core of the retro_run that would refresh it.
     if (age_ms >= 0.0 && age_ms <= k_brake_sample_max_age_ms)
+    {
         return m_clock->RemainingMs(now_ns);
+    }
 
     return MeasureBrakeMs();
 }
@@ -349,23 +413,28 @@ double AudioHandler::MsUntilBusWantsFrames(const std::vector<std::shared_ptr<Sin
     // Already wanted here, nobody to give way to, or a sink with no target of its
     // own to be over: nothing a peer says could change the answer.
     if (own_ms <= 0.0 || peers.empty() || m_sink_target_frames == 0 || m_mix_rate <= 0.0)
+    {
         return own_ms;
+    }
 
     const int64_t now_ns = SteadyNowNs();
     double bus_ms = own_ms;
     for (const std::shared_ptr<SinkClock>& peer : peers)
     {
         if (!peer->Votes(now_ns))
+        {
             continue;
+        }
         const double peer_ms = peer->RemainingMs(now_ns);
         if (peer_ms < bus_ms)
+        {
             bus_ms = peer_ms;
+        }
     }
 
     // own_ms is how far this sink stands over its target, so what is left after
     // one more target's worth is how far it stands over "full".
-    const double over_full_ms =
-        own_ms - 1000.0 * static_cast<double>(m_sink_target_frames) / m_mix_rate;
+    const double over_full_ms = own_ms - 1000.0 * static_cast<double>(m_sink_target_frames) / m_mix_rate;
     return bus_ms > over_full_ms ? bus_ms : over_full_ms;
 }
 
@@ -382,9 +451,10 @@ uint32_t AudioHandler::EffectiveTotalFrames() const
     // target puts the setpoint in the middle, which is the shape a core expects:
     // RetroArch's buffer is sized near its own target, so half full is normal there.
     if (m_use_sdk)
-        return m_sink_target_frames > 0
-             ? m_sink_target_frames * 2
-             : static_cast<uint32_t>(m_audio_buffer_capacity_sec * m_mix_rate);
+    {
+        return m_sink_target_frames > 0 ? m_sink_target_frames * 2
+                                        : static_cast<uint32_t>(m_audio_buffer_capacity_sec * m_mix_rate);
+    }
 
     // The generator's buffer is already about one target deep, so its true size is
     // the right denominator and needs no correction.
@@ -450,15 +520,15 @@ void AudioHandler::Init(float buffer_capacity_sec, double sample_rate)
         // depth by trimming this ratio, so a core running at the mixer's own rate
         // needs the resampler present at 1:1 or there is no knob to turn. It costs a
         // sinc pass those cores did not pay before.
-        const bool rates_differ = m_audio_sample_rate > 0.0 && m_mix_rate > 0.0
-                               && static_cast<int>(m_audio_sample_rate) != static_cast<int>(m_mix_rate);
+        const bool rates_differ = m_audio_sample_rate > 0.0 && m_mix_rate > 0.0 &&
+                                  static_cast<int>(m_audio_sample_rate) != static_cast<int>(m_mix_rate);
 
         if (m_audio_sample_rate > 0.0 && m_mix_rate > 0.0)
         {
             m_resample_ratio = m_mix_rate / m_audio_sample_rate;
             m_last_ratio = m_resample_ratio;
-            if (!retro_resampler_realloc(&m_resampler, &m_resampler_backend, "sinc",
-                                         RESAMPLER_QUALITY_NORMAL, m_resample_ratio))
+            if (!retro_resampler_realloc(&m_resampler, &m_resampler_backend, "sinc", RESAMPLER_QUALITY_NORMAL,
+                                         m_resample_ratio))
             {
                 m_resampler = nullptr;
                 m_resampler_backend = nullptr;
@@ -472,7 +542,9 @@ void AudioHandler::Init(float buffer_capacity_sec, double sample_rate)
                     {
                         mx->call("destroy_voice", m_voice_l);
                         if (m_voice_r >= 0)
+                        {
                             mx->call("destroy_voice", m_voice_r);
+                        }
                     }
                     m_voice_l = m_voice_r = -1;
                     m_mx_id = 0;
@@ -488,13 +560,12 @@ void AudioHandler::Init(float buffer_capacity_sec, double sample_rate)
         }
         if (m_use_sdk)
         {
-            Log("AudioHandler: Meta XR Audio, core " + std::to_string(static_cast<int>(m_audio_sample_rate))
-                + " Hz -> " + std::to_string(static_cast<int>(m_mix_rate)) + " Hz, voices "
-                + std::to_string(m_voice_l) + "/" + std::to_string(m_voice_r));
+            Log("AudioHandler: Meta XR Audio, core " + std::to_string(static_cast<int>(m_audio_sample_rate)) +
+                " Hz -> " + std::to_string(static_cast<int>(m_mix_rate)) + " Hz, voices " + std::to_string(m_voice_l) +
+                "/" + std::to_string(m_voice_r));
             m_sink_ready.store(true, std::memory_order_release);
-            m_accept_audio.store(
-                m_playing.load(std::memory_order_relaxed) && m_audio_sample_rate > 0.0,
-                std::memory_order_release);
+            m_accept_audio.store(m_playing.load(std::memory_order_relaxed) && m_audio_sample_rate > 0.0,
+                                 std::memory_order_release);
             return;
         }
     }
@@ -502,8 +573,7 @@ void AudioHandler::Init(float buffer_capacity_sec, double sample_rate)
     m_audio_stream_generator.instantiate();
     // Silent cores such as 2048 legitimately declare 0 Hz. Give the dormant
     // generator a valid rate so a later SET_SYSTEM_AV_INFO can enable it.
-    m_audio_stream_generator->set_mix_rate(
-        m_audio_sample_rate > 0.0 ? m_audio_sample_rate : m_mix_rate);
+    m_audio_stream_generator->set_mix_rate(m_audio_sample_rate > 0.0 ? m_audio_sample_rate : m_mix_rate);
     m_audio_stream_generator->set_buffer_length(m_audio_buffer_capacity_sec);
 
     AudioStreamPlayer3D* player = LivePlayer();
@@ -525,9 +595,10 @@ void AudioHandler::Init(float buffer_capacity_sec, double sample_rate)
     m_sink_ready.store(true, std::memory_order_release);
     const bool playing = m_playing.load(std::memory_order_relaxed);
     if (!playing || m_audio_sample_rate <= 0.0)
+    {
         player->stop();
-    m_accept_audio.store(playing && m_audio_sample_rate > 0.0,
-                         std::memory_order_release);
+    }
+    m_accept_audio.store(playing && m_audio_sample_rate > 0.0, std::memory_order_release);
 }
 
 bool AudioHandler::ReinitSampleRate(double sample_rate)
@@ -536,7 +607,9 @@ bool AudioHandler::ReinitSampleRate(double sample_rate)
     std::lock_guard<std::recursive_mutex> sink_lock(m_sink_mutex);
 
     if (!m_sink_ready.load(std::memory_order_relaxed))
+    {
         return false;
+    }
 
     if (sample_rate == 0.0)
     {
@@ -548,9 +621,13 @@ bool AudioHandler::ReinitSampleRate(double sample_rate)
         {
             mx->call("flush_voice", m_voice_l);
             if (m_voice_r >= 0)
+            {
                 mx->call("flush_voice", m_voice_r);
+            }
             if (m_discrete.is_valid())
+            {
                 m_discrete->call("flush");
+            }
             FlushControllerVoices();
         }
         else if (AudioStreamPlayer3D* player = LivePlayer())
@@ -573,22 +650,23 @@ bool AudioHandler::ReinitSampleRate(double sample_rate)
         const struct retro_resampler* replacement_backend = nullptr;
         const double replacement_ratio = m_mix_rate / sample_rate;
         const bool rates_differ = static_cast<int>(sample_rate) != static_cast<int>(m_mix_rate);
-        if (!retro_resampler_realloc(&replacement_resampler, &replacement_backend, "sinc",
-                                     RESAMPLER_QUALITY_NORMAL, replacement_ratio))
+        if (!retro_resampler_realloc(&replacement_resampler, &replacement_backend, "sinc", RESAMPLER_QUALITY_NORMAL,
+                                     replacement_ratio))
         {
             replacement_resampler = nullptr;
             replacement_backend = nullptr;
             if (rates_differ)
             {
-                m_accept_audio.store(m_playing.load(std::memory_order_relaxed),
-                                     std::memory_order_release);
+                m_accept_audio.store(m_playing.load(std::memory_order_relaxed), std::memory_order_release);
                 return false;
             }
             LogWarning("AudioHandler: resampler reinit failed at 1:1, running without rate control.");
         }
 
         if (m_resampler && m_resampler_backend)
+        {
             m_resampler_backend->free(m_resampler);
+        }
         m_resampler = replacement_resampler;
         m_resampler_backend = replacement_backend;
         m_resample_ratio = replacement_ratio;
@@ -611,13 +689,11 @@ bool AudioHandler::ReinitSampleRate(double sample_rate)
         replacement->set_buffer_length(m_audio_buffer_capacity_sec);
 
         const Ref<AudioStreamGenerator> previous_generator = m_audio_stream_generator;
-        const Ref<AudioStreamGeneratorPlayback> previous_playback =
-            m_audio_stream_generator_playback;
+        const Ref<AudioStreamGeneratorPlayback> previous_playback = m_audio_stream_generator_playback;
         player->stop();
         player->set_stream(replacement);
         player->play();
-        Ref<AudioStreamGeneratorPlayback> replacement_playback =
-            player->get_stream_playback();
+        Ref<AudioStreamGeneratorPlayback> replacement_playback = player->get_stream_playback();
         if (replacement_playback.is_null())
         {
             player->stop();
@@ -628,15 +704,15 @@ bool AudioHandler::ReinitSampleRate(double sample_rate)
             if (m_playing.load(std::memory_order_relaxed))
             {
                 player->play();
-                m_audio_stream_generator_playback =
-                    player->get_stream_playback();
+                m_audio_stream_generator_playback = player->get_stream_playback();
                 restored = m_audio_stream_generator_playback.is_valid();
             }
             m_sink_ready.store(restored, std::memory_order_release);
-            m_accept_audio.store(m_playing.load(std::memory_order_relaxed) && restored,
-                                 std::memory_order_release);
+            m_accept_audio.store(m_playing.load(std::memory_order_relaxed) && restored, std::memory_order_release);
             if (!restored)
+            {
                 LogError("AudioHandler: failed to restore the previous fallback stream");
+            }
             return false;
         }
 
@@ -645,7 +721,9 @@ bool AudioHandler::ReinitSampleRate(double sample_rate)
         // Rebuilt at the new rate by each owner's next SetControllerPlayer.
         ForgetControllerPlayers(true);
         if (!m_playing.load(std::memory_order_relaxed))
+        {
             player->stop();
+        }
     }
 
     m_audio_sample_rate = sample_rate;
@@ -655,22 +733,25 @@ bool AudioHandler::ReinitSampleRate(double sample_rate)
     m_audio_buffer_total_frames = 0;
     m_in_float.clear();
     m_out_float.clear();
-    m_accept_audio.store(m_playing.load(std::memory_order_relaxed) && sample_rate > 0.0,
-                         std::memory_order_release);
+    m_accept_audio.store(m_playing.load(std::memory_order_relaxed) && sample_rate > 0.0, std::memory_order_release);
     return true;
 }
 
 Object* AudioHandler::LiveMx() const
 {
     if (m_mx_id == 0)
+    {
         return nullptr;
+    }
     return ObjectDB::get_instance(m_mx_id);
 }
 
 AudioStreamPlayer3D* AudioHandler::LivePlayer() const
 {
     if (m_audio_stream_player_id == 0)
+    {
         return nullptr;
+    }
     return Object::cast_to<AudioStreamPlayer3D>(ObjectDB::get_instance(m_audio_stream_player_id));
 }
 
@@ -684,7 +765,9 @@ void AudioHandler::SilenceForTeardown()
     {
         mx->call("flush_voice", m_voice_l);
         if (m_voice_r >= 0)
+        {
             mx->call("flush_voice", m_voice_r);
+        }
     }
     // The six as well, or a stopped core leaves up to a block of its audio in
     // their rings for whatever takes those slots next to play. The decoder is
@@ -695,12 +778,18 @@ void AudioHandler::SilenceForTeardown()
         for (int ch = k_front_pair; ch < k_surround_channels; ++ch)
         {
             if (m_surround_voices[ch] >= 0)
+            {
                 mx->call("flush_voice", m_surround_voices[ch]);
+            }
         }
         if (m_decoder.is_valid())
+        {
             m_decoder->call("flush");
+        }
         if (m_discrete.is_valid())
+        {
             m_discrete->call("flush");
+        }
     }
     FlushControllerVoices();
 }
@@ -721,16 +810,22 @@ void AudioHandler::DeInit()
     if (Object* mx = m_use_sdk ? LiveMx() : nullptr)
     {
         if (m_voice_l >= 0)
+        {
             mx->call("destroy_voice", m_voice_l);
+        }
         if (m_voice_r >= 0)
+        {
             mx->call("destroy_voice", m_voice_r);
+        }
     }
     m_voice_l = m_voice_r = -1;
     m_mx_id = 0;
     m_use_sdk = false;
 
     if (m_resampler && m_resampler_backend)
+    {
         m_resampler_backend->free(m_resampler);
+    }
     m_resampler = nullptr;
     m_resampler_backend = nullptr;
 
@@ -745,14 +840,18 @@ void AudioHandler::DeInit()
     }
 
     if (m_audio_stream_generator.is_valid())
+    {
         m_audio_stream_generator.unref();
+    }
 
     // Only free it if it is still there: at application exit the SceneTree may have
     // destroyed this child already, and freeing it twice crashes on the way out.
     if (AudioStreamPlayer3D* player = LivePlayer())
     {
         if (Node* parent = player->get_parent())
+        {
             parent->remove_child(player);
+        }
         memdelete(player);
     }
     m_audio_stream_player_id = 0;
@@ -762,7 +861,9 @@ void AudioHandler::SetPlaying(bool playing)
 {
     m_playing.store(playing, std::memory_order_release);
     if (!playing)
+    {
         m_accept_audio.store(false, std::memory_order_release);
+    }
 
     std::lock_guard<std::recursive_mutex> lock(m_sink_mutex);
     if (m_use_sdk)
@@ -774,24 +875,33 @@ void AudioHandler::SetPlaying(bool playing)
         {
             mx->call("flush_voice", m_voice_l);
             if (m_voice_r >= 0)
+            {
                 mx->call("flush_voice", m_voice_r);
+            }
         }
         // Its queue beside them, or a paused core's last block plays on out of
         // the room's speakers and replays when it resumes.
         if (!playing && m_discrete.is_valid())
+        {
             m_discrete->call("flush");
+        }
         if (!playing)
+        {
             FlushControllerVoices();
-        if (playing && m_audio_sample_rate > 0.0 &&
-            m_sink_ready.load(std::memory_order_relaxed) &&
-            mx && m_voice_l >= 0)
+        }
+        if (playing && m_audio_sample_rate > 0.0 && m_sink_ready.load(std::memory_order_relaxed) && mx &&
+            m_voice_l >= 0)
+        {
             m_accept_audio.store(true, std::memory_order_release);
+        }
         return;
     }
 
     AudioStreamPlayer3D* player = LivePlayer();
     if (!player)
+    {
         return;
+    }
     if (playing && m_audio_sample_rate <= 0.0)
     {
         player->stop();
@@ -814,21 +924,27 @@ PackedInt32Array AudioHandler::GetVoiceIds() const
 {
     PackedInt32Array ids;
     if (!m_use_sdk)
+    {
         return ids;
+    }
     // While surround is engaged these are the six the sound comes out of, in the
     // decoder's own order, and GDScript places them from the set's six positions.
     // The first two are m_voice_l/m_voice_r, carrying FL and FR.
     if (m_surround.load(std::memory_order_relaxed) && m_surround_voices[0] >= 0)
     {
         for (int ch = 0; ch < k_surround_channels; ++ch)
+        {
             ids.push_back(m_surround_voices[ch]);
+        }
         return ids;
     }
     if (m_voice_l >= 0)
     {
         ids.push_back(m_voice_l);
         if (m_voice_r >= 0)
+        {
             ids.push_back(m_voice_r);
+        }
     }
     return ids;
 }
@@ -847,18 +963,26 @@ bool AudioHandler::SetSurroundEnabled(bool on)
         return false;
     }
     if (m_surround.load(std::memory_order_relaxed))
+    {
         return true;
+    }
     // The fallback backend has no voices to place, so there is nothing for six
     // channels to come out of. Documented rule: Linux and macOS get no surround.
     if (!m_use_sdk)
+    {
         return false;
+    }
 
     Engine* engine = Engine::get_singleton();
     if (engine == nullptr || !engine->has_singleton("SurroundAudio"))
+    {
         return false;
+    }
     Object* factory = engine->get_singleton("SurroundAudio");
     if (factory == nullptr)
+    {
         return false;
+    }
 
     // 1024 at the mixer's rate: N/2 of inherent delay, so 10.7 ms at 48 kHz,
     // against 5.3 at 512 and 42.7 at 4096. Dolphin measured 1024 as having less
@@ -868,10 +992,14 @@ bool AudioHandler::SetSurroundEnabled(bool on)
     Variant made = factory->call("create_decoder", block, static_cast<int>(m_mix_rate));
     Ref<RefCounted> dec = made;
     if (dec.is_null())
+    {
         return false;
+    }
 
     if (!AcquireSurroundVoices())
+    {
         return false;
+    }
 
     m_decoder = dec;
     // What produces LFE at all, rather than a nicety: without it the sub channel
@@ -880,8 +1008,8 @@ bool AudioHandler::SetSurroundEnabled(bool on)
     ApplySurroundMode();
     m_surround_latency = static_cast<uint32_t>(static_cast<int>(m_decoder->call("latency_frames")));
     m_surround.store(true, std::memory_order_release);
-    LogOK("Audio: surround engaged, " + std::to_string(block) + "-frame blocks, "
-          + std::to_string(m_surround_latency) + " frames of latency");
+    LogOK("Audio: surround engaged, " + std::to_string(block) + "-frame blocks, " + std::to_string(m_surround_latency) +
+          " frames of latency");
     return true;
 }
 
@@ -889,7 +1017,9 @@ void AudioHandler::SetSurroundMode(int mode)
 {
     std::lock_guard<std::recursive_mutex> lock(m_sink_mutex);
     if (mode == m_surround_mode)
+    {
         return;
+    }
     m_surround_mode = mode;
     ApplySurroundMode();
 }
@@ -897,19 +1027,22 @@ void AudioHandler::SetSurroundMode(int mode)
 void AudioHandler::ApplySurroundMode()
 {
     if (m_decoder.is_null())
+    {
         return;
+    }
     // Asked rather than assumed: surround-godot is found by name at run time and
     // may predate modes, and calling a method an object lacks is an error in the
     // log on every engage. Such a decoder simply stays on Pro Logic II.
     if (!m_decoder->has_method("set_mode"))
     {
         if (m_surround_mode != 0)
+        {
             LogWarning("Audio: the surround extension has no decoder modes; staying on Pro Logic II");
+        }
         return;
     }
     m_decoder->call("set_mode", m_surround_mode);
-    LogOK(std::string("Audio: surround decoder is ")
-          + (m_surround_mode == 1 ? "Dolby Surround" : "Pro Logic II"));
+    LogOK(std::string("Audio: surround decoder is ") + (m_surround_mode == 1 ? "Dolby Surround" : "Pro Logic II"));
 }
 
 bool AudioHandler::SetSurroundDiscrete(const PackedFloat32Array& matrix)
@@ -918,7 +1051,9 @@ bool AudioHandler::SetSurroundDiscrete(const PackedFloat32Array& matrix)
     if (matrix.is_empty() || !m_surround.load(std::memory_order_relaxed))
     {
         if (m_discrete.is_valid())
+        {
             Log("Audio: surround back on the voices alone");
+        }
         m_discrete.unref();
         return false;
     }
@@ -926,14 +1061,20 @@ bool AudioHandler::SetSurroundDiscrete(const PackedFloat32Array& matrix)
     {
         Engine* engine = Engine::get_singleton();
         if (engine == nullptr || !engine->has_singleton("SurroundAudio"))
+        {
             return false;
+        }
         Object* factory = engine->get_singleton("SurroundAudio");
         if (factory == nullptr)
+        {
             return false;
+        }
         Variant made = factory->call("create_output");
         Ref<RefCounted> out = made;
         if (out.is_null())
+        {
             return false;
+        }
         // Empty, and the next push stands it at the fronts' depth before adding
         // to it -- see PushFrames.
         m_discrete = out;
@@ -959,12 +1100,16 @@ void AudioHandler::LevelSurroundVoices(Object* mx)
     // pose arrived, so a top-up the admission discarded is simply made again.
     const int front = static_cast<int>(mx->call("voice_frames_available", m_voice_l));
     if (front <= 0)
+    {
         return;
+    }
     for (int ch = k_front_pair; ch < k_surround_channels; ++ch)
     {
         const int voice = m_surround_voices[ch];
         if (voice < 0 || static_cast<int>(mx->call("voice_frames_available", voice)) != 0)
+        {
             continue;
+        }
         if (m_silence.size() != front)
         {
             m_silence.resize(front);
@@ -978,9 +1123,13 @@ bool AudioHandler::AcquireSurroundVoices()
 {
     Object* mx = LiveMx();
     if (mx == nullptr)
+    {
         return false;
+    }
     if (m_voice_l < 0 || m_voice_r < 0)
+    {
         return false;
+    }
     // The front pair IS m_voice_l/m_voice_r, and that is load-bearing. The
     // emulation brake and the rate trim both read the depth of m_voice_l
     // (QueuedFrames, MsUntilSinkWantsFrames), so it has to be a voice this path
@@ -998,16 +1147,22 @@ bool AudioHandler::AcquireSurroundVoices()
     {
         made[ch] = static_cast<int>(mx->call("create_voice"));
         if (made[ch] >= 0)
+        {
             continue;
+        }
         // Out of voices. Hand back the ones already taken and stay on stereo —
         // degrade, never go silent.
         for (int done = k_front_pair; done < ch; ++done)
+        {
             mx->call("destroy_voice", made[done]);
+        }
         LogWarning("Audio: surround refused, the mixer has no voices left");
         return false;
     }
     for (int ch = 0; ch < k_surround_channels; ++ch)
+    {
         m_surround_voices[ch] = made[ch];
+    }
     return true;
 }
 
@@ -1021,11 +1176,15 @@ void AudioHandler::ReleaseSurroundVoices()
         for (int ch = k_front_pair; ch < k_surround_channels; ++ch)
         {
             if (m_surround_voices[ch] >= 0)
+            {
                 mx->call("destroy_voice", m_surround_voices[ch]);
+            }
         }
     }
     for (int ch = 0; ch < k_surround_channels; ++ch)
+    {
         m_surround_voices[ch] = -1;
+    }
     m_decoder.unref();
     // Nothing is decoded for it any more. Dropping the handle unregisters its
     // queue from the device, and the set asks again if it still wants one.
@@ -1033,30 +1192,44 @@ void AudioHandler::ReleaseSurroundVoices()
     m_decoded = Array();
     m_surround_latency = 0;
     if (was_on)
+    {
         Log("Audio: surround released");
+    }
 }
 
-bool AudioHandler::PushControllerFrames(unsigned location, unsigned port, unsigned index,
-                                        const int16_t* data, size_t frames)
+bool AudioHandler::PushControllerFrames(unsigned location, unsigned port, unsigned index, const int16_t* data,
+                                        size_t frames)
 {
     if (location >= k_device_locations || port >= k_controller_ports || index >= k_controller_devices)
+    {
         return false;
+    }
     if (!data || frames == 0)
+    {
         return true;
+    }
 
     std::lock_guard<std::recursive_mutex> lock(m_sink_mutex);
     // No sink yet means the main batch is dropped as well, so the core mixing this
     // in instead would change nothing.
     if (!m_sink_ready.load(std::memory_order_relaxed))
+    {
         return true;
+    }
     ControllerVoice& cv = m_controller_voices[(location * k_controller_ports + port) * k_controller_devices + index];
     if (!m_use_sdk)
+    {
         return PushControllerToPlayer(cv, location, port, index, data, frames);
+    }
     Object* mx = LiveMx();
     if (mx == nullptr)
+    {
         return false;
+    }
     if (!m_accept_audio.load(std::memory_order_relaxed))
+    {
         return true;
+    }
 
     int voice = cv.voice.load(std::memory_order_relaxed);
     if (voice < 0)
@@ -1064,19 +1237,24 @@ bool AudioHandler::PushControllerFrames(unsigned location, unsigned port, unsign
         // A device that never makes a sound never costs a voice.
         bool silent = true;
         for (size_t i = 0; i < frames * 2 && silent; ++i)
+        {
             silent = data[i] == 0;
+        }
         if (silent)
+        {
             return true;
+        }
 
         // Safe off the main thread: the main voices already brought the mixer up,
         // so this is only an atomic claim on a free slot.
         voice = static_cast<int>(mx->call("create_voice"));
         if (voice < 0)
+        {
             return false;
+        }
         cv.voice.store(voice, std::memory_order_release);
-        Log(std::string("AudioHandler: ") + (location == 0 ? "controller " : "memory card slot ")
-            + std::to_string(port) + "." + std::to_string(index)
-            + " plays on voice " + std::to_string(voice));
+        Log(std::string("AudioHandler: ") + (location == 0 ? "controller " : "memory card slot ") +
+            std::to_string(port) + "." + std::to_string(index) + " plays on voice " + std::to_string(voice));
     }
 
     const bool rates_differ = static_cast<int>(m_audio_sample_rate) != static_cast<int>(m_mix_rate);
@@ -1087,11 +1265,15 @@ bool AudioHandler::PushControllerFrames(unsigned location, unsigned port, unsign
         cv.backend = nullptr;
     }
     if (!cv.resampler && rates_differ)
+    {
         return false;
+    }
 
     cv.in_float.resize(frames * 2);
     for (size_t i = 0; i < frames * 2; ++i)
+    {
         cv.in_float[i] = data[i] / 32768.0f;
+    }
 
     const float* out = cv.in_float.data();
     size_t out_frames = frames;
@@ -1100,16 +1282,18 @@ bool AudioHandler::PushControllerFrames(unsigned location, unsigned port, unsign
         const size_t cap = static_cast<size_t>(frames * m_last_ratio) + 32;
         cv.out_float.resize(cap * 2);
         struct resampler_data rd = {};
-        rd.data_in      = cv.in_float.data();
-        rd.data_out     = cv.out_float.data();
+        rd.data_in = cv.in_float.data();
+        rd.data_out = cv.out_float.data();
         rd.input_frames = frames;
-        rd.ratio        = m_last_ratio;
+        rd.ratio = m_last_ratio;
         cv.backend->process(cv.resampler, &rd);
         out = cv.out_float.data();
         out_frames = rd.output_frames;
     }
     if (out_frames == 0)
+    {
         return true;
+    }
 
     // The mixer plays a voice with no prebuffer and counts an underrun on every
     // block it finds one empty. An empty controller voice is therefore first
@@ -1146,19 +1330,21 @@ bool AudioHandler::PushControllerFrames(unsigned location, unsigned port, unsign
                 mx->call("push_stereo_frames", right, -1, cv.push_buf, 0);
             }
             cv.right.store(right, std::memory_order_release);
-            Log(std::string("AudioHandler: controller ") + std::to_string(port) + "." + std::to_string(index)
-                + " plays in stereo, left voice " + std::to_string(voice) + ", right " + std::to_string(right));
+            Log(std::string("AudioHandler: controller ") + std::to_string(port) + "." + std::to_string(index) +
+                " plays in stereo, left voice " + std::to_string(voice) + ", right " + std::to_string(right));
         }
         else
+        {
             LogWarning("AudioHandler: no free voice for a controller's right channel; it stays mono");
+        }
     }
     else if (!stereo && right >= 0)
     {
         cv.right.store(-1, std::memory_order_release);
         mx->call("destroy_voice", right);
         right = -1;
-        Log(std::string("AudioHandler: controller ") + std::to_string(port) + "." + std::to_string(index)
-            + " back to one voice");
+        Log(std::string("AudioHandler: controller ") + std::to_string(port) + "." + std::to_string(index) +
+            " back to one voice");
     }
 
     // A right voice of -1 downmixes to the one voice; with one, L and R go apart.
@@ -1167,29 +1353,41 @@ bool AudioHandler::PushControllerFrames(unsigned location, unsigned port, unsign
     return true;
 }
 
-bool AudioHandler::PushControllerToPlayer(ControllerVoice& cv, unsigned location, unsigned port,
-                                          unsigned index, const int16_t* data, size_t frames)
+bool AudioHandler::PushControllerToPlayer(ControllerVoice& cv, unsigned location, unsigned port, unsigned index,
+                                          const int16_t* data, size_t frames)
 {
-    (void)location; (void)port; (void)index;
+    (void)location;
+    (void)port;
+    (void)index;
     if (cv.playback.is_null())
     {
         if (cv.player_id != 0)
-            return true;    // handed over, its generator being built: a few ms lost, never the TV
+        {
+            return true; // handed over, its generator being built: a few ms lost, never the TV
+        }
         // Nobody has asked to play this device: back into the main stream, as with
         // no interface. Silence is taken, not refused: the Wii U core stops
         // offering the GamePad at its first refusal, and the GamePad hands its
         // player over a frame after the core starts.
         for (size_t i = 0; i < frames * 2; ++i)
+        {
             if (data[i] != 0)
+            {
                 return false;
+            }
+        }
         return true;
     }
     if (!m_accept_audio.load(std::memory_order_relaxed))
+    {
         return true;
+    }
 
     cv.in_float.resize(frames * 2);
     for (size_t i = 0; i < frames * 2; ++i)
+    {
         cv.in_float[i] = data[i] / 32768.0f;
+    }
     // Once, before its first block: silence to the main stream's depth, so the
     // device's sound lands with the game's. Both generators have one rate and one
     // buffer length, so the empty one's free space is the main one's capacity.
@@ -1198,8 +1396,8 @@ bool AudioHandler::PushControllerToPlayer(ControllerVoice& cv, unsigned location
         cv.primed = true;
         if (m_audio_stream_generator_playback.is_valid())
         {
-            const int32_t depth = cv.playback->get_frames_available()
-                                - m_audio_stream_generator_playback->get_frames_available();
+            const int32_t depth =
+                cv.playback->get_frames_available() - m_audio_stream_generator_playback->get_frames_available();
             if (depth > 0)
             {
                 cv.push_buf.resize(depth);
@@ -1211,25 +1409,32 @@ bool AudioHandler::PushControllerToPlayer(ControllerVoice& cv, unsigned location
     FillStereoBuffer(cv.push_buf, cv.in_float.data(), frames);
     // A full generator drops the block, as the main path does.
     if (cv.playback->can_push_buffer(static_cast<int32_t>(frames)))
+    {
         cv.playback->push_buffer(cv.push_buf);
+    }
     return true;
 }
 
-void AudioHandler::SetControllerPlayer(unsigned location, unsigned port, unsigned index,
-                                       AudioStreamPlayer3D* player)
+void AudioHandler::SetControllerPlayer(unsigned location, unsigned port, unsigned index, AudioStreamPlayer3D* player)
 {
     if (location >= k_device_locations || port >= k_controller_ports || index >= k_controller_devices)
+    {
         return;
+    }
     ControllerVoice& cv = m_controller_voices[(location * k_controller_ports + port) * k_controller_devices + index];
     const uint64_t id = player ? static_cast<uint64_t>(player->get_instance_id()) : 0;
     std::lock_guard<std::recursive_mutex> lock(m_sink_mutex);
     const bool ready = m_sink_ready.load(std::memory_order_relaxed);
     if (id == cv.player_id && !cv.stale && (id == 0 || m_use_sdk || cv.playback.is_valid()))
+    {
         return;
-    const std::string what = std::string(location == 0 ? "controller " : "memory card slot ")
-        + std::to_string(port) + "." + std::to_string(index);
+    }
+    const std::string what = std::string(location == 0 ? "controller " : "memory card slot ") + std::to_string(port) +
+                             "." + std::to_string(index);
     if (id != cv.player_id)
+    {
         Log("AudioHandler: " + what + (id ? " handed a player of its own" : " gave its player back"));
+    }
     cv.player_id = id;
     cv.playback.unref();
     cv.primed = false;
@@ -1237,10 +1442,12 @@ void AudioHandler::SetControllerPlayer(unsigned location, unsigned port, unsigne
     cv.on_player.store(false, std::memory_order_release);
     // The SDK gives the device a voice of its own; the player stays silent.
     if (!player || m_use_sdk)
+    {
         return;
+    }
     if (!ready || m_audio_sample_rate <= 0.0)
     {
-        cv.stale = true;    // asked again next frame, once the sink is up
+        cv.stale = true; // asked again next frame, once the sink is up
         return;
     }
     Ref<AudioStreamGenerator> gen;
@@ -1257,16 +1464,18 @@ void AudioHandler::SetControllerPlayer(unsigned location, unsigned port, unsigne
         return;
     }
     cv.on_player.store(true, std::memory_order_release);
-    Log("AudioHandler: " + what + " plays on its own player at "
-        + std::to_string(static_cast<int>(m_audio_sample_rate)) + " Hz (no Meta XR Audio)");
+    Log("AudioHandler: " + what + " plays on its own player at " +
+        std::to_string(static_cast<int>(m_audio_sample_rate)) + " Hz (no Meta XR Audio)");
 }
 
 bool AudioHandler::IsControllerOnPlayer(unsigned location, unsigned port, unsigned index) const
 {
     if (location >= k_device_locations || port >= k_controller_ports || index >= k_controller_devices)
+    {
         return false;
-    return m_controller_voices[(location * k_controller_ports + port) * k_controller_devices + index]
-        .on_player.load(std::memory_order_acquire);
+    }
+    return m_controller_voices[(location * k_controller_ports + port) * k_controller_devices + index].on_player.load(
+        std::memory_order_acquire);
 }
 
 void AudioHandler::ForgetControllerPlayers(bool keep_claims)
@@ -1277,7 +1486,9 @@ void AudioHandler::ForgetControllerPlayers(bool keep_claims)
         cv.primed = false;
         cv.on_player.store(false, std::memory_order_release);
         if (keep_claims)
+        {
             cv.stale = cv.player_id != 0;
+        }
         else
         {
             cv.player_id = 0;
@@ -1289,25 +1500,31 @@ void AudioHandler::ForgetControllerPlayers(bool keep_claims)
 int AudioHandler::GetControllerRightVoiceId(unsigned location, unsigned port, unsigned index) const
 {
     if (location >= k_device_locations || port >= k_controller_ports || index >= k_controller_devices)
+    {
         return -1;
-    return m_controller_voices[(location * k_controller_ports + port) * k_controller_devices + index]
-        .right.load(std::memory_order_acquire);
+    }
+    return m_controller_voices[(location * k_controller_ports + port) * k_controller_devices + index].right.load(
+        std::memory_order_acquire);
 }
 
 void AudioHandler::SetControllerStereo(unsigned location, unsigned port, unsigned index, bool stereo)
 {
     if (location >= k_device_locations || port >= k_controller_ports || index >= k_controller_devices)
+    {
         return;
-    m_controller_voices[(location * k_controller_ports + port) * k_controller_devices + index]
-        .stereo.store(stereo, std::memory_order_relaxed);
+    }
+    m_controller_voices[(location * k_controller_ports + port) * k_controller_devices + index].stereo.store(
+        stereo, std::memory_order_relaxed);
 }
 
 int AudioHandler::GetControllerVoiceId(unsigned location, unsigned port, unsigned index) const
 {
     if (location >= k_device_locations || port >= k_controller_ports || index >= k_controller_devices)
+    {
         return -1;
-    return m_controller_voices[(location * k_controller_ports + port) * k_controller_devices + index]
-        .voice.load(std::memory_order_acquire);
+    }
+    return m_controller_voices[(location * k_controller_ports + port) * k_controller_devices + index].voice.load(
+        std::memory_order_acquire);
 }
 
 void AudioHandler::ReleaseControllerVoices(bool destroy_voices)
@@ -1316,17 +1533,25 @@ void AudioHandler::ReleaseControllerVoices(bool destroy_voices)
     for (ControllerVoice& cv : m_controller_voices)
     {
         if (cv.resampler && cv.backend)
+        {
             cv.backend->free(cv.resampler);
+        }
         cv.resampler = nullptr;
         cv.backend = nullptr;
         if (!destroy_voices)
+        {
             continue;
+        }
         const int voice = cv.voice.exchange(-1, std::memory_order_acq_rel);
         if (mx && voice >= 0)
+        {
             mx->call("destroy_voice", voice);
+        }
         const int right = cv.right.exchange(-1, std::memory_order_acq_rel);
         if (mx && right >= 0)
+        {
             mx->call("destroy_voice", right);
+        }
     }
 }
 
@@ -1335,20 +1560,28 @@ void AudioHandler::FlushControllerVoices()
     for (ControllerVoice& cv : m_controller_voices)
     {
         if (cv.playback.is_valid())
+        {
             cv.playback->clear_buffer();
+        }
         cv.primed = false;
     }
     Object* mx = m_use_sdk ? LiveMx() : nullptr;
     if (!mx)
+    {
         return;
+    }
     for (const ControllerVoice& cv : m_controller_voices)
     {
         const int voice = cv.voice.load(std::memory_order_acquire);
         if (voice >= 0)
+        {
             mx->call("flush_voice", voice);
+        }
         const int right = cv.right.load(std::memory_order_acquire);
         if (right >= 0)
+        {
             mx->call("flush_voice", right);
+        }
     }
 }
 
@@ -1361,7 +1594,9 @@ bool AudioHandler::SetAudioBufferStatusCallback(const retro_audio_buffer_status_
 bool AudioHandler::SetMinimumAudioLatency(const uint32_t* minimum_audio_latency)
 {
     if (minimum_audio_latency)
+    {
         m_minimum_audio_latency = *minimum_audio_latency;
+    }
     return true;
 }
 

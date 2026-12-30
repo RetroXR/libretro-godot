@@ -21,10 +21,16 @@ static int g_failures = 0;
 static void Check(bool ok, const char* what)
 {
     std::printf("  %s  %s\n", ok ? "PASS" : "FAIL", what);
-    if (!ok) ++g_failures;
+    if (!ok)
+    {
+        ++g_failures;
+    }
 }
 
-static bool Near(float a, float b) { return std::fabs(a - b) < 1e-4f; }
+static bool Near(float a, float b)
+{
+    return std::fabs(a - b) < 1e-4f;
+}
 
 static VideoGeometry Geom(uint32_t bw, uint32_t bh, float aspect, uint32_t fw, uint32_t fh)
 {
@@ -69,8 +75,7 @@ static void TestAspectEdges()
     Check(Near(DisplayAspect(Geom(0, 0, 1.5f, 0, 0)), 1.5f),
           "before the first frame the core's value is returned as it stands");
     Check(Near(DisplayAspect(Geom(256, 256, 1.0f, 256, 256)), 1.0f), "a square stays square");
-    Check(Near(DisplayAspect(Geom(0, 0, 0.0f, 320, 240)), 320.0f / 240.0f),
-          "only a frame known: its own ratio");
+    Check(Near(DisplayAspect(Geom(0, 0, 0.0f, 320, 240)), 320.0f / 240.0f), "only a frame known: its own ratio");
 }
 
 // An independent oracle: rotate a frame a quarter turn counter-clockwise the
@@ -80,27 +85,36 @@ static std::vector<uint32_t> Ccw(const std::vector<uint32_t>& in, uint32_t w, ui
     std::vector<uint32_t> out(static_cast<size_t>(w) * h);
     // out is h wide and w tall; its row y is source column (w - 1 - y), read top to bottom.
     for (uint32_t y = 0; y < w; ++y)
+    {
         for (uint32_t x = 0; x < h; ++x)
+        {
             out[static_cast<size_t>(y) * h + x] = in[static_cast<size_t>(x) * w + (w - 1 - y)];
+        }
+    }
     return out;
 }
 
-static std::vector<uint32_t> Oracle(std::vector<uint32_t> in, uint32_t w, uint32_t h,
-                                    uint32_t rotation, bool flip_y)
+static std::vector<uint32_t> Oracle(std::vector<uint32_t> in, uint32_t w, uint32_t h, uint32_t rotation, bool flip_y)
 {
     if (flip_y)
     {
         std::vector<uint32_t> flipped(in.size());
         for (uint32_t y = 0; y < h; ++y)
+        {
             for (uint32_t x = 0; x < w; ++x)
+            {
                 flipped[static_cast<size_t>(y) * w + x] = in[static_cast<size_t>(h - 1 - y) * w + x];
+            }
+        }
         in = flipped;
     }
     uint32_t cw = w, ch = h;
     for (uint32_t i = 0; i < rotation; ++i)
     {
         in = Ccw(in, cw, ch);
-        const uint32_t t = cw; cw = ch; ch = t;
+        const uint32_t t = cw;
+        cw = ch;
+        ch = t;
     }
     return in;
 }
@@ -110,7 +124,7 @@ static void TestTransformMatchesTheOracle()
     std::printf("rotating a frame\n");
     const uint32_t w = 3, h = 2;
     // A B C / D E F, each pixel its own value.
-    const std::vector<uint32_t> src = { 1, 2, 3, 4, 5, 6 };
+    const std::vector<uint32_t> src = {1, 2, 3, 4, 5, 6};
 
     bool all = true;
     for (uint32_t rotation = 0; rotation < 4; ++rotation)
@@ -134,11 +148,11 @@ static void TestTransformMatchesTheOracle()
     // degrees COUNTER-clockwise, so the right-hand column becomes the top row.
     std::vector<uint32_t> dst(6, 0);
     TransformFrame(src.data(), w, h, 1, false, dst.data());
-    const std::vector<uint32_t> want = { 3, 6, 2, 5, 1, 4 };
+    const std::vector<uint32_t> want = {3, 6, 2, 5, 1, 4};
     Check(dst == want, "rotation 1 turns the right-hand column into the top row");
 
     TransformFrame(src.data(), w, h, 3, false, dst.data());
-    const std::vector<uint32_t> want3 = { 4, 1, 5, 2, 6, 3 };
+    const std::vector<uint32_t> want3 = {4, 1, 5, 2, 6, 3};
     Check(dst == want3, "rotation 3 turns the left-hand column into the top row, bottom first");
 }
 

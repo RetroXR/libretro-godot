@@ -33,19 +33,19 @@ namespace Xenu
 /// cannot still be sampling it (kFramesInFlightMargin).
 class SharedFrameRing
 {
-public:
+  public:
     static constexpr int kSlots = 4;
 
     struct SlotExport
     {
-        int      fd         = -1;  ///< owned by whoever receives the offer
+        int fd = -1; ///< owned by whoever receives the offer
         uint64_t alloc_size = 0;
     };
     struct Offer
     {
         uint32_t generation = 0;
-        uint32_t width      = 0;
-        uint32_t height     = 0;
+        uint32_t width = 0;
+        uint32_t height = 0;
         std::array<SlotExport, kSlots> slots{};
     };
 
@@ -66,7 +66,11 @@ public:
     /// slot into Godot's device (VK_KHR_external_memory_win32, RetroXR's
     /// engine requests it) and wraps each as before. The handles stay the
     /// caller's to close.
-    enum class HandleKind { D3D11Texture, D3D12Resource };
+    enum class HandleKind
+    {
+        D3D11Texture,
+        D3D12Resource
+    };
     /// `bgra`: the producer's textures are B8G8R8A8 (a core that draws in BGRA,
     /// flycast's D3D11 for one), which Godot samples natively.
     bool BuildFromHandles(uint32_t width, uint32_t height, uint32_t generation, HandleKind kind,
@@ -114,11 +118,11 @@ public:
     /// Every RenderingDevice call here must go through it, or the device refuses.
     static void OnRenderThread(std::function<void()> fn);
 
-private:
+  private:
     struct GodotSlot
     {
-        uint64_t image  = 0;  ///< VkImage on Godot's device
-        uint64_t memory = 0;  ///< VkDeviceMemory
+        uint64_t image = 0;  ///< VkImage on Godot's device
+        uint64_t memory = 0; ///< VkDeviceMemory
         godot::RID rd_texture;
         godot::Ref<godot::Texture2DRD> texture;
     };
@@ -126,9 +130,9 @@ private:
     void DestroySlots();
 
     uint32_t m_generation = 0;
-    uint32_t m_width      = 0;
-    uint32_t m_height     = 0;
-    bool     m_bgra       = false;
+    uint32_t m_width = 0;
+    uint32_t m_height = 0;
+    bool m_bgra = false;
     std::array<GodotSlot, kSlots> m_slots{};
     int m_shown = -1;
     bool m_built = false;

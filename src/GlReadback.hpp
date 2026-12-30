@@ -27,16 +27,15 @@ namespace Xenu
 /// GL names are kept as plain integers/pointers so no GL header leaks out.
 class GlReadback
 {
-public:
+  public:
     /// Read this refresh's frame. Returns true with `out_w`, `out_h` set when a
     /// frame is ready to show (in async mode, the one before this); false when
     /// there is nothing to show yet, and the caller keeps its last. The frame is
     /// either pixels in `out` (`out_slot` -1), or, with `ring` imported and the
     /// frame its size, a slot of the shared ring the GPU blitted it into
     /// (`out_slot` >= 0, already top-down: no flip needed).
-    bool Read(uint32_t width, uint32_t height, bool gles2_context, godot::PackedByteArray& out,
-              uint32_t& out_w, uint32_t& out_h, VideoTransferStats* stats,
-              SharedFrameRing* ring, int& out_slot);
+    bool Read(uint32_t width, uint32_t height, bool gles2_context, godot::PackedByteArray& out, uint32_t& out_w,
+              uint32_t& out_h, VideoTransferStats* stats, SharedFrameRing* ring, int& out_slot);
 
     /// A duplicated refresh (NULL data) shows the last frame: hand over the one
     /// still in flight, if any, so the picture is not left a frame behind.
@@ -61,8 +60,13 @@ public:
     /// context otherwise) and forget every name. A new context starts over.
     void Release(bool context_current);
 
-private:
-    enum class Mode { Untried, Async, Sync };
+  private:
+    enum class Mode
+    {
+        Untried,
+        Async,
+        Sync
+    };
 
     struct Slot
     {
@@ -77,7 +81,7 @@ private:
     };
     struct RingTarget
     {
-        uint32_t memory = 0;   ///< GL memory object
+        uint32_t memory = 0; ///< GL memory object
         uint32_t texture = 0;
         uint32_t framebuffer = 0;
     };
@@ -85,8 +89,8 @@ private:
     void Choose(bool gles2_context);
     bool ReadSync(uint32_t width, uint32_t height, godot::PackedByteArray& out);
     bool Issue(Slot& slot, uint32_t width, uint32_t height);
-    bool Collect(Slot& slot, godot::PackedByteArray& out, uint32_t& out_w, uint32_t& out_h,
-                 VideoTransferStats* stats, SharedFrameRing* ring, int& out_slot);
+    bool Collect(Slot& slot, godot::PackedByteArray& out, uint32_t& out_w, uint32_t& out_h, VideoTransferStats* stats,
+                 SharedFrameRing* ring, int& out_slot);
     /// Blit FBO 0 into a free slot of the ring behind a fence. False when no slot
     /// is free (this frame is not published) or the blit failed (`failed` set).
     bool IssueShared(Slot& slot, SharedFrameRing& ring, uint32_t width, uint32_t height, bool& failed);
@@ -99,7 +103,7 @@ private:
     uint32_t m_timeouts = 0;
 
     std::array<RingTarget, SharedFrameRing::kSlots> m_ring{};
-    uint32_t m_ring_generation = 0;   ///< 0: none imported
+    uint32_t m_ring_generation = 0; ///< 0: none imported
     uint32_t m_ring_width = 0;
     uint32_t m_ring_height = 0;
 };

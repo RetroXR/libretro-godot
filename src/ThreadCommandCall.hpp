@@ -12,15 +12,17 @@ namespace Xenu
 /// frame ring's build, show and retire).
 class ThreadCommandCall : public ThreadCommand
 {
-public:
+  public:
     explicit ThreadCommandCall(std::function<void()> fn) : m_fn(std::move(fn)) {}
     void Execute() override
     {
         if (m_fn)
+        {
             m_fn();
+        }
     }
 
-private:
+  private:
     std::function<void()> m_fn;
 };
 }

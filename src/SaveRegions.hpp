@@ -51,7 +51,7 @@ struct SaveRegionBinding
 
 class SaveRegionSet
 {
-public:
+  public:
     using MemoryData = std::function<void*(unsigned)>;
     using MemorySize = std::function<size_t(unsigned)>;
     /// level: 0 info, 1 warning, 2 error.
@@ -82,7 +82,9 @@ public:
         {
             if (r->b.path == binding.path && r->b.fallback_offset == binding.fallback_offset &&
                 r->b.fallback_length == binding.fallback_length)
+            {
                 return;
+            }
             Flush(*r, true);
             r->b.path = binding.path;
             r->b.fallback_offset = binding.fallback_offset;
@@ -100,7 +102,9 @@ public:
         }
         Note(0, Name(*r) + ": bound " + (binding.path.empty() ? std::string("<no file>") : binding.path));
         if (running)
+        {
             Load(*r);
+        }
     }
 
     /// Netplay: the bytes this region starts from at the next load.
@@ -122,7 +126,9 @@ public:
         for (size_t i = 0; i < m_regions.size(); ++i)
         {
             if (m_regions[i].b.id != id)
+            {
                 continue;
+            }
             Flush(m_regions[i], true);
             Note(0, Name(m_regions[i]) + ": unbound");
             m_regions.erase(m_regions.begin() + static_cast<std::ptrdiff_t>(i));
@@ -133,9 +139,13 @@ public:
     void Clear()
     {
         for (Region& r : m_regions)
+        {
             Flush(r, true);
+        }
         if (!m_regions.empty())
+        {
             Note(0, "SAVE REGIONS: cleared " + std::to_string(m_regions.size()));
+        }
         m_regions.clear();
     }
 
@@ -143,7 +153,9 @@ public:
     void LoadAll()
     {
         for (Region& r : m_regions)
+        {
             Load(r);
+        }
     }
 
     /// Each frame: bind a region whose memory has appeared since the load. One
@@ -151,15 +163,21 @@ public:
     void LoadLate()
     {
         for (Region& r : m_regions)
+        {
             if (!r.loaded && Wanted(r))
+            {
                 Load(r, true);
+            }
+        }
     }
 
     /// Write every region that changed since it was read or last written.
     void FlushAll(bool final_flush)
     {
         for (Region& r : m_regions)
+        {
             Flush(r, final_flush);
+        }
     }
 
     /// Content has stopped: the next load reads every file again. Injected bytes
@@ -180,22 +198,30 @@ public:
     bool Owns(unsigned id) const
     {
         for (const Region& r : m_regions)
+        {
             if (r.b.id == id)
+            {
                 return Wanted(r);
+            }
+        }
         return false;
     }
 
     bool IsLoaded(unsigned id) const
     {
         for (const Region& r : m_regions)
+        {
             if (r.b.id == id)
+            {
                 return r.loaded;
+            }
+        }
         return false;
     }
 
     size_t Count() const { return m_regions.size(); }
 
-private:
+  private:
     struct Region
     {
         SaveRegionBinding b;
@@ -208,8 +234,12 @@ private:
     Region* Find(unsigned id)
     {
         for (Region& r : m_regions)
+        {
             if (r.b.id == id)
+            {
                 return &r;
+            }
+        }
         return nullptr;
     }
 
@@ -225,7 +255,9 @@ private:
     void Note(int level, const std::string& line) const
     {
         if (m_log)
+        {
             m_log(level, line);
+        }
     }
 
     /// The live bytes behind a region, or nullptr while there are none.
@@ -233,7 +265,9 @@ private:
     {
         len = 0;
         if (!m_data || !m_size)
+        {
             return nullptr;
+        }
         void* save_ram = m_data(SAVE_RAM_ID);
         size_t save_ram_size = m_size(SAVE_RAM_ID);
 
@@ -251,15 +285,16 @@ private:
         }
 
         if (r.b.fallback_offset < 0 || r.b.fallback_length == 0 || save_ram == nullptr)
+        {
             return nullptr;
+        }
         size_t off = static_cast<size_t>(r.b.fallback_offset);
         if (off + r.b.fallback_length > save_ram_size)
         {
             // Said out loud: a slip here does not error, it writes a perfectly
             // valid image over the region next door, invisible from the game.
-            Note(2, Name(r) + ": fallback " + std::to_string(off) + "+" +
-                       std::to_string(r.b.fallback_length) + " does not fit in SAVE_RAM (" +
-                       std::to_string(save_ram_size) + ")");
+            Note(2, Name(r) + ": fallback " + std::to_string(off) + "+" + std::to_string(r.b.fallback_length) +
+                        " does not fit in SAVE_RAM (" + std::to_string(save_ram_size) + ")");
             return nullptr;
         }
         r.via_fallback = true;
@@ -270,7 +305,9 @@ private:
     void Load(Region& r, bool late = false)
     {
         if (!Wanted(r))
+        {
             return;
+        }
         size_t len = 0;
         uint8_t* window = Window(r, len);
         if (window == nullptr)
@@ -314,10 +351,12 @@ private:
                 size_t n = bytes.size() < len ? bytes.size() : len;
                 std::memcpy(window, bytes.data(), n);
                 Note(0, Name(r) + ": loaded " + std::to_string(n) + " bytes from " + r.b.path + how +
-                           (late ? ", once its memory appeared" : ""));
+                            (late ? ", once its memory appeared" : ""));
                 if (bytes.size() != len)
+                {
                     Note(1, Name(r) + ": " + r.b.path + " is " + std::to_string(bytes.size()) +
-                               " bytes but the region is " + std::to_string(len));
+                                " bytes but the region is " + std::to_string(len));
+                }
             }
         }
         else
@@ -325,8 +364,7 @@ private:
             // Nothing written yet. The core's own blank stays, and nothing is
             // written until the game changes it: a cartridge uses one of EEPROM,
             // SRAM and FlashRAM, and the other two never get a file.
-            Note(0, Name(r) + ": no file yet at " + r.b.path + " (" + std::to_string(len) +
-                       " byte region" + how + ")");
+            Note(0, Name(r) + ": no file yet at " + r.b.path + " (" + std::to_string(len) + " byte region" + how + ")");
         }
         r.shadow.assign(window, window + len);
         r.loaded = true;
@@ -335,15 +373,21 @@ private:
     void Flush(Region& r, bool final_flush)
     {
         if (!r.loaded || r.b.path.empty())
+        {
             return;
+        }
         size_t len = 0;
         uint8_t* window = Window(r, len);
         if (window == nullptr)
+        {
             return;
+        }
         if (r.shadow.size() == len && std::memcmp(r.shadow.data(), window, len) == 0)
         {
             if (final_flush)
+            {
                 Note(0, Name(r) + ": unchanged, " + r.b.path + " left as is");
+            }
             return;
         }
 
@@ -356,8 +400,8 @@ private:
         // game writes a few blocks of it, and rewriting all of it on the
         // emulation thread every ten seconds is a stall a Quest can see. This
         // is what mupen64plus's own .disk_save does (a write per changed range).
-        if (len >= PARTIAL_MIN && r.shadow.size() == len &&
-            std::filesystem::is_regular_file(target, ec) && std::filesystem::file_size(target, ec) == len)
+        if (len >= PARTIAL_MIN && r.shadow.size() == len && std::filesystem::is_regular_file(target, ec) &&
+            std::filesystem::file_size(target, ec) == len)
         {
             std::fstream file(target, std::ios::binary | std::ios::in | std::ios::out);
             if (file)
@@ -368,7 +412,9 @@ private:
                 {
                     size_t n = (len - at) < PARTIAL_CHUNK ? (len - at) : PARTIAL_CHUNK;
                     if (std::memcmp(r.shadow.data() + at, window + at, n) == 0)
+                    {
                         continue;
+                    }
                     file.seekp(static_cast<std::streamoff>(at));
                     file.write(reinterpret_cast<const char*>(window + at), static_cast<std::streamsize>(n));
                     ok = static_cast<bool>(file);
@@ -381,13 +427,16 @@ private:
                 file.close();
                 if (ok && file)
                 {
-                    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                    double ms =
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                     char took[32];
                     std::snprintf(took, sizeof(took), "%.1f", ms);
                     Note(0, Name(r) + ": rewrote " + std::to_string(chunks) + " changed chunk(s) of " + r.b.path +
-                               " in " + took + " ms" + (final_flush ? " (final)" : ""));
+                                " in " + took + " ms" + (final_flush ? " (final)" : ""));
                     if (m_flushed)
+                    {
                         m_flushed(r.b.path, len, final_flush);
+                    }
                     return;
                 }
                 // What reached disk is in the shadow; the rest is still dirty and
@@ -398,7 +447,9 @@ private:
 
         std::filesystem::create_directories(target.parent_path(), ec);
         if (ec)
+        {
             Note(1, Name(r) + ": cannot create directory for " + r.b.path + " - " + ec.message());
+        }
         // Written beside it, then moved over it: a 70 MB disk image cut short by
         // a crash must not replace the last complete one.
         std::filesystem::path temp = target;
@@ -423,18 +474,19 @@ private:
         std::filesystem::rename(temp, target, ec);
         if (ec)
         {
-            Note(2, Name(r) + ": cannot replace " + r.b.path + " - " + ec.message() +
-                       "; will retry on the next flush");
+            Note(2, Name(r) + ": cannot replace " + r.b.path + " - " + ec.message() + "; will retry on the next flush");
             return;
         }
         r.shadow.assign(window, window + len);
         double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         char took[32];
         std::snprintf(took, sizeof(took), "%.1f", ms);
-        Note(0, Name(r) + ": flushed " + std::to_string(len) + " bytes to " + r.b.path + " in " + took +
-                   " ms" + (final_flush ? " (final)" : ""));
+        Note(0, Name(r) + ": flushed " + std::to_string(len) + " bytes to " + r.b.path + " in " + took + " ms" +
+                    (final_flush ? " (final)" : ""));
         if (m_flushed)
+        {
             m_flushed(r.b.path, len, final_flush);
+        }
     }
 
     MemoryData m_data;

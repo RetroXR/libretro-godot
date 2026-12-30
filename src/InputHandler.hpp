@@ -17,10 +17,10 @@ namespace Xenu
 {
 class InputHandler
 {
-public:
+  public:
     static void PollCallback();
     static int16_t StateCallback(uint32_t port, uint32_t device, uint32_t index, uint32_t id);
-    
+
     struct RetroController
     {
         std::string name;
@@ -58,10 +58,10 @@ public:
     {
         float accel_x = 0.0f;
         float accel_y = 0.0f;
-        float accel_z = 1.0f;   // g, and gravity is still felt at rest
+        float accel_z = 1.0f; // g, and gravity is still felt at rest
         float gyro_x = 0.0f;
         float gyro_y = 0.0f;
-        float gyro_z = 0.0f;    // radians/second, and a still device is not turning
+        float gyro_z = 0.0f; // radians/second, and a still device is not turning
         bool accel_enabled = false;
         bool gyro_enabled = false;
     };
@@ -184,13 +184,13 @@ public:
     bool GetInputDeviceCapabilities(uint32_t* capabilities);
     bool GetInputBitmasks(bool* available);
 
-private:
+  private:
     // Main-thread device updates, emulation-thread polling, rollback restores,
     // and callbacks from core-created threads all share this state. Recursive
     // locking lets Process* helpers reuse the public getters safely.
     mutable std::recursive_mutex m_state_mutex;
 
-public:
+  public:
     // For the debug snapshot.
     size_t GetInputDescriptorCount() const
     {
@@ -208,8 +208,7 @@ public:
         return std::map<uint32_t, uint32_t>(m_port_devices.begin(), m_port_devices.end());
     }
 
-private:
-
+  private:
     /// Ids 0-15 are libretro's RetroPad; 16-31 are buttons a core reads past it,
     /// by RetroXR's own numbering (16 = HOME), and only after
     /// RETRO_ENVIRONMENT_GET_JOYPAD_ID_COUNT said so (JoypadIdCount.hpp: in
@@ -217,7 +216,7 @@ private:
     std::unordered_map<uint32_t, uint32_t> m_joypad_buttons;
     // Not in NetplayState: cleared when netplay starts, refused on its ports.
     std::unordered_map<uint32_t, uint16_t> m_joypad_extra;
-    std::unordered_map<uint32_t, std::array<int16_t, 2>> m_analog_triggers;   // the same
+    std::unordered_map<uint32_t, std::array<int16_t, 2>> m_analog_triggers; // the same
 
     std::unordered_map<uint32_t, int16_t> m_mouse_x;
     std::unordered_map<uint32_t, int16_t> m_mouse_y;

@@ -52,23 +52,30 @@ inline float DisplayAspect(const VideoGeometry& g)
     if (!(aspect > 0.0f))
     {
         if (g.base_width > 0 && g.base_height > 0)
+        {
             aspect = static_cast<float>(g.base_width) / static_cast<float>(g.base_height);
+        }
         else if (g.frame_width > 0 && g.frame_height > 0)
+        {
             aspect = static_cast<float>(g.frame_width) / static_cast<float>(g.frame_height);
+        }
         else
+        {
             return 0.0f;
+        }
     }
 
     if (g.frame_width == 0 || g.frame_height == 0 || g.frame_width == g.frame_height)
+    {
         return aspect;
+    }
 
     const float wide = aspect >= 1.0f ? aspect : 1.0f / aspect;
     return g.frame_width > g.frame_height ? wide : 1.0f / wide;
 }
 
 /// Size of a frame after `rotation` quarter turns.
-inline void RotatedSize(uint32_t width, uint32_t height, uint32_t rotation,
-                        uint32_t* out_width, uint32_t* out_height)
+inline void RotatedSize(uint32_t width, uint32_t height, uint32_t rotation, uint32_t* out_width, uint32_t* out_height)
 {
     const bool odd = (rotation & 1u) != 0;
     *out_width = odd ? height : width;
@@ -81,8 +88,8 @@ inline void RotatedSize(uint32_t width, uint32_t height, uint32_t rotation,
 ///
 /// This is QueueFrame's transform lifted out unchanged, so the rotation and its
 /// interaction with flip_y can be pinned by a test instead of by a romset.
-inline void TransformFrame(const uint32_t* src, uint32_t width, uint32_t height,
-                           uint32_t rotation, bool flip_y, uint32_t* dst)
+inline void TransformFrame(const uint32_t* src, uint32_t width, uint32_t height, uint32_t rotation, bool flip_y,
+                           uint32_t* dst)
 {
     rotation &= 3u;
     uint32_t output_width = 0;
@@ -96,8 +103,7 @@ inline void TransformFrame(const uint32_t* src, uint32_t width, uint32_t height,
         for (uint32_t y = 0; y < height; ++y)
         {
             const uint32_t sy = flip_y ? height - 1 - y : y;
-            std::memcpy(dst + static_cast<size_t>(y) * width,
-                        src + static_cast<size_t>(sy) * width,
+            std::memcpy(dst + static_cast<size_t>(y) * width, src + static_cast<size_t>(sy) * width,
                         static_cast<size_t>(width) * sizeof(uint32_t));
         }
         return;
@@ -127,7 +133,9 @@ inline void TransformFrame(const uint32_t* src, uint32_t width, uint32_t height,
             const uint32_t sy = flip_y ? height - 1 - ry : ry;
             const uint32_t* in_row = src + static_cast<size_t>(sy) * width;
             for (uint32_t x = 0; x < output_width; ++x)
+            {
                 out_row[x] = in_row[width - 1 - x];
+            }
             break;
         }
         case 3:

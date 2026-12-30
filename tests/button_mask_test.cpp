@@ -16,7 +16,10 @@ static int g_failures = 0;
 static void Check(bool ok, const char* what)
 {
     std::printf("  %s  %s\n", ok ? "PASS" : "FAIL", what);
-    if (!ok) ++g_failures;
+    if (!ok)
+    {
+        ++g_failures;
+    }
 }
 
 // ── T1: every light gun button reaches the core as held ─────────────────────
@@ -25,12 +28,10 @@ static void TestEveryLightgunButton()
     std::printf("T1 a held light gun button reads 1, whatever its id\n");
 
     const unsigned ids[] = {
-        RETRO_DEVICE_ID_LIGHTGUN_TRIGGER, RETRO_DEVICE_ID_LIGHTGUN_AUX_A,
-        RETRO_DEVICE_ID_LIGHTGUN_AUX_B, RETRO_DEVICE_ID_LIGHTGUN_START,
-        RETRO_DEVICE_ID_LIGHTGUN_SELECT, RETRO_DEVICE_ID_LIGHTGUN_AUX_C,
-        RETRO_DEVICE_ID_LIGHTGUN_DPAD_UP, RETRO_DEVICE_ID_LIGHTGUN_DPAD_DOWN,
-        RETRO_DEVICE_ID_LIGHTGUN_DPAD_LEFT, RETRO_DEVICE_ID_LIGHTGUN_DPAD_RIGHT,
-        RETRO_DEVICE_ID_LIGHTGUN_RELOAD,
+        RETRO_DEVICE_ID_LIGHTGUN_TRIGGER,    RETRO_DEVICE_ID_LIGHTGUN_AUX_A,     RETRO_DEVICE_ID_LIGHTGUN_AUX_B,
+        RETRO_DEVICE_ID_LIGHTGUN_START,      RETRO_DEVICE_ID_LIGHTGUN_SELECT,    RETRO_DEVICE_ID_LIGHTGUN_AUX_C,
+        RETRO_DEVICE_ID_LIGHTGUN_DPAD_UP,    RETRO_DEVICE_ID_LIGHTGUN_DPAD_DOWN, RETRO_DEVICE_ID_LIGHTGUN_DPAD_LEFT,
+        RETRO_DEVICE_ID_LIGHTGUN_DPAD_RIGHT, RETRO_DEVICE_ID_LIGHTGUN_RELOAD,
     };
     bool all = true;
     for (unsigned id : ids)

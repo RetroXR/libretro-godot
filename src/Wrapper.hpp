@@ -60,7 +60,7 @@ class Libretro;
 
 class Wrapper
 {
-public:
+  public:
     Wrapper() = default;
     ~Wrapper();
 
@@ -132,8 +132,8 @@ public:
     godot::Ref<godot::ImageTexture> GetDeviceScreenTexture(int location, int port, int index);
     /// retro_device_display_interface.refresh, and the old controller call as
     /// location CONTROLLER. Any thread.
-    bool StoreDeviceScreen(unsigned location, unsigned port, unsigned index, const uint32_t* pixels,
-                           unsigned width, unsigned height);
+    bool StoreDeviceScreen(unsigned location, unsigned port, unsigned index, const uint32_t* pixels, unsigned width,
+                           unsigned height);
     /// Called when the core takes the interface, at every content start.
     void NoteControllerScreensOffered();
     /// Whether the core's sound is heard at all. Used to be a side effect of
@@ -141,9 +141,18 @@ public:
     /// only worked while the picture went somewhere by being PAINTED there.
     void SetAudioPlaying(bool playing);
 
-    const std::unordered_map<std::string, OptionCategory>& GetOptionCategories() const { return m_options_handler->GetCategories(); }
-    const std::unordered_map<std::string, OptionDefinition>& GetOptionDefinitions() const { return m_options_handler->GetDefinitions(); }
-    const std::unordered_map<std::string, std::string>& GetOptionValues() const { return m_options_handler->GetValues(); }
+    const std::unordered_map<std::string, OptionCategory>& GetOptionCategories() const
+    {
+        return m_options_handler->GetCategories();
+    }
+    const std::unordered_map<std::string, OptionDefinition>& GetOptionDefinitions() const
+    {
+        return m_options_handler->GetDefinitions();
+    }
+    const std::unordered_map<std::string, std::string>& GetOptionValues() const
+    {
+        return m_options_handler->GetValues();
+    }
     void SetCoreOption(const std::string& key, const std::string& value);
 
     /// Returns per-port controller info as an Array of Arrays of Dictionaries
@@ -165,7 +174,8 @@ public:
 
     /// Per-port joypad input. Replaces the hardcoded port-0 path in _process for
     /// physical controller objects that know their own port assignment.
-    void SetJoypadState(uint32_t port, uint32_t button_mask, int16_t analog_lx, int16_t analog_ly, int16_t analog_rx, int16_t analog_ry);
+    void SetJoypadState(uint32_t port, uint32_t button_mask, int16_t analog_lx, int16_t analog_ly, int16_t analog_rx,
+                        int16_t analog_ry);
     void SetJoypadTriggers(uint32_t port, int16_t l2, int16_t r2);
     /// Read the frontend's buffered joypad state without consuming it. This is
     /// useful for diagnostics and no-core integration tests; values are
@@ -273,10 +283,7 @@ public:
     /// way players in a room do without thinking about it. Two identical units
     /// switched on in the same instant transmit on identical ticks and collide
     /// on every byte (docs/dev/lynx-link.md).
-    void SetNetplayPowerOnFrame(int64_t frame)
-    {
-        m_np_power_on_frame.store(frame, std::memory_order_relaxed);
-    }
+    void SetNetplayPowerOnFrame(int64_t frame) { m_np_power_on_frame.store(frame, std::memory_order_relaxed); }
 
     /// Drain the per-frame local-input records the emulation thread produced:
     /// flat groups of 7 ints {frame, port, buttons, alx, aly, arx, ary}. These
@@ -416,8 +423,8 @@ public:
     //
     // A caller using these for a machine must not ALSO give it SetSramPath: the
     // regions are the same memory, and two files for it means the older wins.
-    void SetSaveRegionPath(unsigned memory_id, const godot::String& path,
-                           int64_t fallback_offset, int64_t fallback_length);
+    void SetSaveRegionPath(unsigned memory_id, const godot::String& path, int64_t fallback_offset,
+                           int64_t fallback_length);
     /// Netplay: the bytes a region starts from at the next load, instead of
     /// its file. Never written anywhere unless the region also has a path.
     void SetSaveRegionData(unsigned memory_id, const godot::PackedByteArray& data);
@@ -498,7 +505,7 @@ public:
     /// retro_serialize / retro_unserialize call that is not a player's own
     /// savestate is wrapped in.
     std::atomic<int> m_savestate_context = 0;
-    bool m_savestate_context_asked = false;   // logged the first time a core asks
+    bool m_savestate_context_asked = false; // logged the first time a core asks
 
     // Disk control (multi-disc games). All three enqueue emu-thread commands;
     // state comes back via the disk_control_ready(has_control, count,
@@ -533,8 +540,7 @@ public:
     /// immediate ConnectGroup - but a machine freed inside the LINK_LEAD window
     /// would still be a dangling entry, which is why the frontend tears the
     /// schedule down when a session stops.
-    void ScheduleLinkOp(int64_t frame, int32_t op,
-                        const std::vector<std::pair<Wrapper*, unsigned>>& group);
+    void ScheduleLinkOp(int64_t frame, int32_t op, const std::vector<std::pair<Wrapper*, unsigned>>& group);
 
     // NFC reader (NfcInterface.hpp, RetroArch#19754): the frontend IS the
     // reader a core like Cemu or a 3DS core reads amiibo from. The tag is set
@@ -608,8 +614,7 @@ public:
     /// states no rewind can reach. Raise max_ahead and this follows.
     int StateRingDepth() const
     {
-        return std::clamp(m_np_max_ahead + NP_STATE_RING_MARGIN,
-                          12, static_cast<int>(NP_ROLLBACK_HISTORY));
+        return std::clamp(m_np_max_ahead + NP_STATE_RING_MARGIN, 12, static_cast<int>(NP_ROLLBACK_HISTORY));
     }
 
     /// Who the running core says it is: library_name, library_version, the
@@ -690,8 +695,7 @@ public:
     bool NetplayRollbackReplay(int64_t to_frame, uint32_t mask);
     bool RollbackRestoreAnchor(int64_t to_frame);
     bool RollbackReplayFrame(int64_t x, int64_t current, uint32_t mask);
-    void RollbackFinishReplay(int64_t to_frame, int64_t current,
-                              std::chrono::steady_clock::time_point rb_t0);
+    void RollbackFinishReplay(int64_t to_frame, int64_t current, std::chrono::steady_clock::time_point rb_t0);
     void RunNetplayFrame(int64_t frame);
     /// Rollback for a machine in a cabled group. See NetplayGroup.hpp.
     void NetplayGroupIteration(double frame_duration_ms, double& accumulator);
@@ -727,9 +731,9 @@ public:
     /// the last VERIFIED frame rather than at the current one.
     static constexpr int NP_STATE_RING_MARGIN = 8;
     static_assert(NP_MAX_AHEAD_LIMIT + NP_STATE_RING_MARGIN <= NP_ROLLBACK_HISTORY,
-        "the state ring must fit inside the input window: raising max_ahead "
-        "past it would let a rollback anchor fall off the ring, which stops "
-        "the session rather than degrading it");
+                  "the state ring must fit inside the input window: raising max_ahead "
+                  "past it would let a rollback anchor fall off the ring, which stops "
+                  "the session rather than degrading it");
     static constexpr int64_t NP_MAX_FUTURE_INPUTS = 600;
     using NpFrame = std::array<int32_t, NP_FRAME_INTS>;
 
@@ -746,7 +750,6 @@ public:
 
     void _process(double delta);
     void PollDesktopInput();
-
 
     const std::string& GetRootDirectory() const { return m_root_directory; }
     const std::string& GetTempDirectory() const { return m_temp_directory; }
@@ -818,7 +821,7 @@ public:
     // by an RAII guard covering every exit path, so a deferred join can't hang).
     std::atomic<bool> m_stopping = false;
     std::atomic<bool> m_thread_exited = false;
-    bool m_input_enabled = false;   // only true for the actively-controlled instance
+    bool m_input_enabled = false; // only true for the actively-controlled instance
 
     // Desired device per port, surviving across content runs. A controller (or
     // mouse) plugged in while the system is OFF records its device type here;
@@ -955,15 +958,11 @@ public:
     /// RAM is not a per-frame cost. A vetting run sets it to 1 to find the
     /// FIRST frame that diverges, which is a different question from whether
     /// it diverged.
-    void SetNetplayCrcInterval(int64_t frames) {
-        m_np_crc_interval = frames > 0 ? frames : 1;
-    }
+    void SetNetplayCrcInterval(int64_t frames) { m_np_crc_interval = frames > 0 ? frames : 1; }
 
     /// Choose which snapshot the desync CRC is taken from. See
     /// m_np_crc_from_state for why a core can need the expensive one.
-    void SetNetplayCrcFromState(bool from_state) {
-        m_np_crc_from_state = from_state;
-    }
+    void SetNetplayCrcFromState(bool from_state) { m_np_crc_from_state = from_state; }
 
     // Netplay-scheduled disc ops (eject / replace), applied on the emulation
     // thread right before running their frame. Guarded by m_np_mutex.
@@ -998,27 +997,27 @@ public:
     /// the rollback history so a replay crossing a handoff uses the owner that
     /// was authoritative on each original frame.
     std::map<int64_t, uint32_t> m_np_local_mask_schedule;
-    std::atomic<int64_t> m_np_rollback_count = 0;   // rewind+replay corrections
-    std::atomic<int64_t> m_np_serialize_us = 0;     // time in retro_serialize for the ring
-    std::atomic<int64_t> m_np_serialize_n = 0;      // states taken
-    std::atomic<int64_t> m_np_replay_us = 0;        // time rewinding and replaying
-    std::atomic<int64_t> m_np_replay_frames = 0;    // frames re-run across all rewinds
-    std::atomic<int64_t> m_np_max_depth = 0;        // deepest single rewind, in frames
-    std::atomic<int64_t> m_np_state_bytes = 0;      // bytes resident in the ring
-    std::atomic<int64_t> m_np_state_slots = 0;      // states resident in the ring
+    std::atomic<int64_t> m_np_rollback_count = 0; // rewind+replay corrections
+    std::atomic<int64_t> m_np_serialize_us = 0;   // time in retro_serialize for the ring
+    std::atomic<int64_t> m_np_serialize_n = 0;    // states taken
+    std::atomic<int64_t> m_np_replay_us = 0;      // time rewinding and replaying
+    std::atomic<int64_t> m_np_replay_frames = 0;  // frames re-run across all rewinds
+    std::atomic<int64_t> m_np_max_depth = 0;      // deepest single rewind, in frames
+    std::atomic<int64_t> m_np_state_bytes = 0;    // bytes resident in the ring
+    std::atomic<int64_t> m_np_state_slots = 0;    // states resident in the ring
     int m_np_max_ahead = 8;
-    NpFrame m_np_live_local{};              // live local inputs (main thread writes)
-    std::vector<int32_t> m_np_local_records;                // flat {frame,port,5 vals} drained by main thread
+    NpFrame m_np_live_local{};               // live local inputs (main thread writes)
+    std::vector<int32_t> m_np_local_records; // flat {frame,port,5 vals} drained by main thread
     // Emulation-thread-only rollback bookkeeping (no lock needed):
-    std::map<int64_t, NpFrame> m_np_used;   // inputs each executed frame actually ran with
-    std::deque<RollbackState> m_np_states;            // core + frontend input state before frame N
-    bool m_np_await_anchor = false;                   // no state yet: run confirmed frames only
-    std::map<int64_t, uint32_t> m_np_crc_pending;           // captured CRCs awaiting confirmation
-    int64_t m_np_watermark = -1;                            // highest contiguous confirmed frame
-    int64_t m_np_verified = -1;                             // highest frame verified/corrected against confirmations
-    bool m_np_replaying = false;                            // true while re-running frames after a rewind
-    bool m_np_replay_mute_video = false;                    // skip video uploads for this replayed frame
-    bool m_handling_av_info = false;                        // reject recursive driver reinitialization
+    std::map<int64_t, NpFrame> m_np_used;         // inputs each executed frame actually ran with
+    std::deque<RollbackState> m_np_states;        // core + frontend input state before frame N
+    bool m_np_await_anchor = false;               // no state yet: run confirmed frames only
+    std::map<int64_t, uint32_t> m_np_crc_pending; // captured CRCs awaiting confirmation
+    int64_t m_np_watermark = -1;                  // highest contiguous confirmed frame
+    int64_t m_np_verified = -1;                   // highest frame verified/corrected against confirmations
+    bool m_np_replaying = false;                  // true while re-running frames after a rewind
+    bool m_np_replay_mute_video = false;          // skip video uploads for this replayed frame
+    bool m_handling_av_info = false;              // reject recursive driver reinitialization
 
     /// True while the emulation thread is silently replaying frames after a
     /// rollback; audio/video callbacks drop their output. Emu thread only.
@@ -1094,7 +1093,13 @@ public:
     // staged under the mutex, in the order they were asked for.
     struct SaveRegionOp
     {
-        enum Kind { BIND, DATA, UNBIND, CLEAR } kind = BIND;
+        enum Kind
+        {
+            BIND,
+            DATA,
+            UNBIND,
+            CLEAR
+        } kind = BIND;
         SaveRegionBinding binding;
     };
     SaveRegionSet m_save_regions;
@@ -1124,7 +1129,7 @@ public:
     retro_log_level m_log_level = RETRO_LOG_WARN;
 
     std::string m_game_path;
-    std::string m_core_game_path;   // m_game_path in native form, as handed to the core
+    std::string m_core_game_path; // m_game_path in native form, as handed to the core
     // GetNoContentPassesNull() as it stood when this run was STARTED. The
     // emulation thread loads the content later, by which time the caller has
     // already put the global back -- reading it there raced, and lost.
@@ -1143,7 +1148,7 @@ public:
     /// saves, save states, achievements and netplay hashing key off; these are
     /// used for nothing but the load call itself.
     std::vector<std::string> m_subsystem_paths;
-    std::vector<std::string> m_core_subsystem_paths;   // native form, as handed to the core
+    std::vector<std::string> m_core_subsystem_paths; // native form, as handed to the core
 
     /// One buffer per subsystem rom that is not need_fullpath. Sized once to the
     /// rom count before any element is filled, so the retro_game_info data
@@ -1205,7 +1210,8 @@ public:
     /// Post-join teardown: handler DeInit, core unload, member reset. Main thread.
     void FinishTeardown();
     void EmulationThreadLoop();
-    void CreateTexture(godot::Image::Format image_format, godot::PackedByteArray pixel_data, int32_t width, int32_t height, bool flip_y);
+    void CreateTexture(godot::Image::Format image_format, godot::PackedByteArray pixel_data, int32_t width,
+                       int32_t height, bool flip_y);
     void UpdateTexture(godot::PackedByteArray pixel_data, int32_t width, int32_t height, bool flip_y);
     /// Run `fn` on the main thread, in order with the frame commands around it.
     void RunOnMainThread(std::function<void()> fn);
@@ -1220,12 +1226,14 @@ public:
 struct SavestateContextScope
 {
     SavestateContextScope(Wrapper& wrapper, int context)
-        : m_wrapper(wrapper), m_previous(wrapper.m_savestate_context.exchange(context)) {}
+        : m_wrapper(wrapper), m_previous(wrapper.m_savestate_context.exchange(context))
+    {
+    }
     ~SavestateContextScope() { m_wrapper.m_savestate_context.store(m_previous); }
     SavestateContextScope(const SavestateContextScope&) = delete;
     SavestateContextScope& operator=(const SavestateContextScope&) = delete;
 
-private:
+  private:
     Wrapper& m_wrapper;
     int m_previous;
 };

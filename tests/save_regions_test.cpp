@@ -21,14 +21,17 @@ static int g_failures = 0;
 static void Check(bool ok, const char* what)
 {
     std::printf("  %s  %s\n", ok ? "PASS" : "FAIL", what);
-    if (!ok) ++g_failures;
+    if (!ok)
+    {
+        ++g_failures;
+    }
 }
 
 namespace fs = std::filesystem;
 
 static const unsigned EEPROM = (0x40 << 8);
-static const unsigned SRAM   = (0x41 << 8);
-static const unsigned DISK   = (0x48 << 8);
+static const unsigned SRAM = (0x41 << 8);
+static const unsigned DISK = (0x48 << 8);
 
 struct FakeCore
 {
@@ -40,14 +43,18 @@ struct FakeCore
     void* Data(unsigned id)
     {
         if (id == 0 || (masks && (id & 0xff) == 0))
+        {
             return save_ram.empty() ? nullptr : save_ram.data();
+        }
         auto it = ids.find(id);
         return it == ids.end() || it->second.empty() ? nullptr : it->second.data();
     }
     size_t Size(unsigned id)
     {
         if (id == 0 || (masks && (id & 0xff) == 0))
+        {
             return save_ram.size();
+        }
         auto it = ids.find(id);
         return it == ids.end() ? 0 : it->second.size();
     }
@@ -63,19 +70,26 @@ struct Rig
 
     Rig()
     {
-        set.SetCore([this](unsigned id) { return core.Data(id); },
-                    [this](unsigned id) { return core.Size(id); });
-        set.SetLog([this](int level, const std::string& line) {
-            if (level >= 2) ++errors;
-            lines.push_back(line);
-        });
+        set.SetCore([this](unsigned id) { return core.Data(id); }, [this](unsigned id) { return core.Size(id); });
+        set.SetLog(
+            [this](int level, const std::string& line)
+            {
+                if (level >= 2)
+                {
+                    ++errors;
+                }
+                lines.push_back(line);
+            });
         set.SetFlushed([this](const std::string& path, size_t, bool) { flushed.push_back(path); });
     }
 };
 
 static fs::path g_dir;
 
-static std::string PathOf(const char* name) { return (g_dir / name).string(); }
+static std::string PathOf(const char* name)
+{
+    return (g_dir / name).string();
+}
 
 static void WriteFile(const std::string& path, const std::vector<uint8_t>& bytes)
 {
@@ -267,8 +281,12 @@ static void TestLargeRegionWritesInPlace()
     rig.set.FlushAll(false);
     bool one_chunk = false;
     for (const std::string& l : rig.lines)
+    {
         if (l.find("rewrote 1 changed chunk") != std::string::npos)
+        {
             one_chunk = true;
+        }
+    }
     Check(one_chunk, "one chunk rewritten, not the whole file");
     std::vector<uint8_t> on_disk = ReadFile(ndd);
     Check(on_disk.size() == size && on_disk[size - 5] == 0x77 && on_disk[0] == 0x11 && on_disk[size - 6] == 0x11,

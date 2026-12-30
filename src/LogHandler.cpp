@@ -16,13 +16,19 @@ namespace Xenu
 void LogHandler::NoteError(const std::string& line)
 {
     if (line.empty())
+    {
         return;
+    }
     std::lock_guard<std::mutex> lock(m_recent_mutex);
     if (!m_recent_errors.empty() && m_recent_errors.back() == line)
+    {
         return;
+    }
     m_recent_errors.push_back(line.size() > 240 ? line.substr(0, 240) : line);
     while (m_recent_errors.size() > 8)
+    {
         m_recent_errors.pop_front();
+    }
 }
 
 std::string LogHandler::RecentErrors(size_t max_lines) const
@@ -33,7 +39,9 @@ std::string LogHandler::RecentErrors(size_t max_lines) const
     for (size_t i = n > max_lines ? n - max_lines : 0; i < n; ++i)
     {
         if (!out.empty())
+        {
             out += '\n';
+        }
         out += m_recent_errors[i];
     }
     return out;
@@ -48,13 +56,19 @@ void LogHandler::ClearRecentErrors()
 bool LogHandler::GetLogInterface(retro_log_callback* callback)
 {
     if (!callback)
+    {
         return true;
+    }
 
     auto* w = Wrapper::GetCurrentThreadWrapper();
     if (w && w->m_trampolines)
+    {
         callback->log = w->m_trampolines->GetLogCallback();
+    }
     else
-        callback->log = LogInterfaceLog;  // fallback to static handler
+    {
+        callback->log = LogInterfaceLog; // fallback to static handler
+    }
     return true;
 }
 
@@ -62,9 +76,13 @@ void LogHandler::LogInterfaceLog(retro_log_level level, const char* fmt, ...)
 {
     auto* w = Wrapper::GetCurrentThreadWrapper();
     if (!w)
+    {
         return;
+    }
     if (level < w->m_log_handler->m_log_level)
+    {
         return;
+    }
 
     va_list args;
     va_start(args, fmt);
@@ -77,7 +95,9 @@ void LogHandler::LogInterfaceLog(retro_log_level level, const char* fmt, ...)
     // convention.
     size_t length = strnlen(buffer, sizeof(buffer));
     while (length > 0 && (buffer[length - 1] == '\n' || buffer[length - 1] == '\r'))
+    {
         buffer[--length] = '\0';
+    }
 
     // Cores write UTF-8; String(const char*) would read it as Latin-1.
     const String text = String::utf8(buffer, length);

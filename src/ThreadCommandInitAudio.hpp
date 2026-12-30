@@ -8,13 +8,13 @@ class Wrapper;
 
 class ThreadCommandInitAudio : public ThreadCommand
 {
-public:
+  public:
     ThreadCommandInitAudio(Wrapper* wrapper, float bufferCapacitySec, double sampleRate);
     ~ThreadCommandInitAudio() override = default;
 
     void Execute() override;
 
-private:
+  private:
     Wrapper* m_wrapper;
     float m_bufferCapacitySec;
     double m_sampleRate;

@@ -14,8 +14,10 @@ namespace Xenu
 void Wrapper::AnswerNoDiskInfo()
 {
     if (Libretro* node = LiveLibretroNode())
-        node->call_deferred("emit_signal", "disk_control_ready",
-            false, static_cast<int64_t>(0), static_cast<int64_t>(0), false);
+    {
+        node->call_deferred("emit_signal", "disk_control_ready", false, static_cast<int64_t>(0),
+                            static_cast<int64_t>(0), false);
+    }
 }
 
 // ── Disk control (multi-disc games) ──────────────────────────────────────────
@@ -33,14 +35,18 @@ void Wrapper::RequestDiskInfo()
 void Wrapper::SetDiskEjectState(bool ejected)
 {
     if (!AcceptsEmuCommands())
+    {
         return;
+    }
     m_emu_thread_commands_queue.enqueue(std::make_unique<EmuThreadCommandSetDiskEjected>(ejected));
 }
 
 void Wrapper::ReplaceDiskImage(uint32_t index, const godot::String& path)
 {
     if (!AcceptsEmuCommands())
+    {
         return;
+    }
     m_emu_thread_commands_queue.enqueue(
         std::make_unique<EmuThreadCommandReplaceDisk>(index, std::string(path.utf8().get_data())));
 }
@@ -48,7 +54,9 @@ void Wrapper::ReplaceDiskImage(uint32_t index, const godot::String& path)
 void Wrapper::AttachUnitImage(const godot::String& unit, const godot::String& path, bool select_first)
 {
     if (!AcceptsEmuCommands())
+    {
         return;
+    }
     m_emu_thread_commands_queue.enqueue(std::make_unique<EmuThreadCommandAttachUnitImage>(
         std::string(unit.utf8().get_data()), std::string(path.utf8().get_data()), select_first));
 }
@@ -64,15 +72,17 @@ bool Wrapper::SetNfcTag(const godot::String& path)
         LogWarning("NFC reader: " + p + " refused, " + error);
         return false;
     }
-    LogOK("NFC reader: " + p + " on the reader"
-        + std::string(m_nfc_reader.Scanning() ? "" : " (the core is not scanning yet)"));
+    LogOK("NFC reader: " + p + " on the reader" +
+          std::string(m_nfc_reader.Scanning() ? "" : " (the core is not scanning yet)"));
     return true;
 }
 
 void Wrapper::ClearNfcTag()
 {
     if (m_nfc_reader.HasTag())
+    {
         Log("NFC reader: " + m_nfc_reader.TagPath() + " taken off");
+    }
     m_nfc_reader.ClearTag();
 }
 
@@ -83,7 +93,9 @@ void Wrapper::RequestAccessoryReaders()
     if (!AcceptsEmuCommands())
     {
         if (Libretro* node = LiveLibretroNode())
+        {
             node->call_deferred("emit_signal", "accessory_readers_changed", godot::Array());
+        }
         return;
     }
     m_emu_thread_commands_queue.enqueue(std::make_unique<EmuThreadCommandAccessoryReaders>());
@@ -95,7 +107,9 @@ void Wrapper::InsertAccessoryMedia(uint32_t reader, const godot::String& path)
     {
         LogWarning("Accessory media: nothing running to take " + std::string(path.utf8().get_data()));
         if (Libretro* node = LiveLibretroNode())
+        {
             node->call_deferred("emit_signal", "accessory_media_done", static_cast<int64_t>(reader), true, false);
+        }
         return;
     }
     m_emu_thread_commands_queue.enqueue(
@@ -107,7 +121,9 @@ void Wrapper::RemoveAccessoryMedia(uint32_t reader)
     if (!AcceptsEmuCommands())
     {
         if (Libretro* node = LiveLibretroNode())
+        {
             node->call_deferred("emit_signal", "accessory_media_done", static_cast<int64_t>(reader), false, false);
+        }
         return;
     }
     m_emu_thread_commands_queue.enqueue(std::make_unique<EmuThreadCommandAccessoryMedia>(reader, false, std::string()));
@@ -141,29 +157,31 @@ void Wrapper::EmitAccessoryReaders()
 
 void Wrapper::AnswerAccessoryMediaDone(uint32_t reader, bool inserted, bool ok)
 {
-    EmitSignalOnMainThread("accessory_media_done",
-        godot::Array::make(static_cast<int64_t>(reader), inserted, ok));
+    EmitSignalOnMainThread("accessory_media_done", godot::Array::make(static_cast<int64_t>(reader), inserted, ok));
 }
 
 void Wrapper::ScheduleDiscOp(int64_t frame, int32_t op, uint32_t index, const godot::String& path)
 {
     if (!m_core || !m_running)
+    {
         return;
-    Log("Disc op " + std::to_string(op) + " scheduled for frame " + std::to_string(frame)
-        + " (index " + std::to_string(index) + ")");
+    }
+    Log("Disc op " + std::to_string(op) + " scheduled for frame " + std::to_string(frame) + " (index " +
+        std::to_string(index) + ")");
     std::lock_guard<std::mutex> lock(m_np_mutex);
-    m_disc_schedule.emplace(frame, DiscOp{ op, index, std::string(path.utf8().get_data()) });
+    m_disc_schedule.emplace(frame, DiscOp{op, index, std::string(path.utf8().get_data())});
 }
 
-void Wrapper::ScheduleLinkOp(int64_t frame, int32_t op,
-                             const std::vector<std::pair<Wrapper*, unsigned>>& group)
+void Wrapper::ScheduleLinkOp(int64_t frame, int32_t op, const std::vector<std::pair<Wrapper*, unsigned>>& group)
 {
     if (!m_core || !m_running || group.empty())
+    {
         return;
-    Log("Link op " + std::to_string(op) + " scheduled for frame " + std::to_string(frame)
-        + " over " + std::to_string(group.size()) + " machine(s)");
+    }
+    Log("Link op " + std::to_string(op) + " scheduled for frame " + std::to_string(frame) + " over " +
+        std::to_string(group.size()) + " machine(s)");
     std::lock_guard<std::mutex> lock(m_np_mutex);
-    m_link_schedule.emplace(frame, LinkOp{ op, group });
+    m_link_schedule.emplace(frame, LinkOp{op, group});
 }
 
 /// Emulation thread: apply any netplay-scheduled link change whose frame has
@@ -189,7 +207,9 @@ void Wrapper::ApplyScheduledLinkOps(int64_t frame)
     for (const LinkOp& op : pending)
     {
         if (op.group.empty())
+        {
             continue;
+        }
         if (op.op == 0)
         {
             LinkCoordinator::Get().Disconnect(op.group[0].first, op.group[0].second);
@@ -198,9 +218,8 @@ void Wrapper::ApplyScheduledLinkOps(int64_t frame)
         else
         {
             const bool ok = LinkCoordinator::Get().ConnectGroup(op.group);
-            LogOK("Netplay link JOIN applied @frame " + std::to_string(frame)
-                + " over " + std::to_string(op.group.size()) + " machine(s), ok="
-                + std::string(ok ? "true" : "false"));
+            LogOK("Netplay link JOIN applied @frame " + std::to_string(frame) + " over " +
+                  std::to_string(op.group.size()) + " machine(s), ok=" + std::string(ok ? "true" : "false"));
         }
     }
 }
@@ -222,10 +241,8 @@ void Wrapper::EmitDiskInfo()
             ejected = m_environment_handler->GetDiskEjected();
         }
     }
-    Log("Disk control: has=" + std::string(has ? "yes" : "no")
-        + " images=" + std::to_string(count)
-        + " index=" + std::to_string(index)
-        + " ejected=" + std::string(ejected ? "yes" : "no"));
+    Log("Disk control: has=" + std::string(has ? "yes" : "no") + " images=" + std::to_string(count) +
+        " index=" + std::to_string(index) + " ejected=" + std::string(ejected ? "yes" : "no"));
     godot::Array args;
     args.append(has);
     args.append(count);
@@ -258,7 +275,9 @@ void Wrapper::ApplyScheduledDiscOps(int64_t frame)
         }
     }
     if (pending.empty() || !m_environment_handler)
+    {
         return;
+    }
     for (const DiscOp& op : pending)
     {
         const uint32_t selected = m_environment_handler->GetDiskImageIndex();
@@ -270,22 +289,21 @@ void Wrapper::ApplyScheduledDiscOps(int64_t frame)
         }
         else if (op.op == 0 || op.path.empty())
         {
-            LogOK("Netplay disc OUT of image " + std::to_string(op.index) + " applied @frame "
-                + std::to_string(frame) + " (selected " + std::to_string(selected) + ", its tray untouched)");
+            LogOK("Netplay disc OUT of image " + std::to_string(op.index) + " applied @frame " + std::to_string(frame) +
+                  " (selected " + std::to_string(selected) + ", its tray untouched)");
             m_environment_handler->ReplaceDiskImage(op.index, std::string());
         }
         else if (!own_tray)
         {
-            LogOK("Netplay disc SWAP of image " + std::to_string(op.index) + " applied @frame "
-                + std::to_string(frame) + " -> " + op.path + " (selected " + std::to_string(selected)
-                + ", its tray untouched)");
+            LogOK("Netplay disc SWAP of image " + std::to_string(op.index) + " applied @frame " +
+                  std::to_string(frame) + " -> " + op.path + " (selected " + std::to_string(selected) +
+                  ", its tray untouched)");
             m_environment_handler->ReplaceDiskImage(op.index, op.path);
         }
         else
         {
-            LogOK("Netplay disc SWAP applied @frame " + std::to_string(frame)
-                + " -> " + op.path);
-            m_environment_handler->SetDiskEjected(true);   // idempotent if already open
+            LogOK("Netplay disc SWAP applied @frame " + std::to_string(frame) + " -> " + op.path);
+            m_environment_handler->SetDiskEjected(true); // idempotent if already open
             m_environment_handler->ReplaceDiskImage(op.index, op.path);
             m_environment_handler->SetDiskEjected(false);
         }
@@ -299,10 +317,14 @@ void Wrapper::ResetCore()
 {
     RetroAchievements* ra = RetroAchievements::GetSingleton();
     if (ra)
+    {
         ra->SuspendMemory(this);
+    }
     m_core->retro_reset();
     if (ra)
+    {
         ra->RefreshMemory(this);
+    }
 }
 
 /// Emulation thread: apply every front-panel reset due at this confirmed frame.
@@ -318,9 +340,13 @@ void Wrapper::ApplyScheduledResets(int64_t frame)
         m_reset_schedule.erase(m_reset_schedule.begin(), end);
     }
     if (count == 0 || !m_core || !m_core->retro_reset)
+    {
         return;
+    }
     for (size_t i = 0; i < count; ++i)
+    {
         ResetCore();
+    }
     LinkCoordinator::Get().Renumbered(this);
     m_np_states.clear();
     m_np_used.clear();
@@ -331,13 +357,17 @@ void Wrapper::ApplyScheduledResets(int64_t frame)
 void Wrapper::RequestReset()
 {
     if (m_core && m_running)
+    {
         m_emu_thread_commands_queue.enqueue(std::make_unique<EmuThreadCommandReset>());
+    }
 }
 
 void Wrapper::ScheduleReset(int64_t frame)
 {
     if (!m_core || !m_running)
+    {
         return;
+    }
     Log("Reset scheduled for frame " + std::to_string(frame));
     std::lock_guard<std::mutex> lock(m_np_mutex);
     m_reset_schedule.insert(frame);

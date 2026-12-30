@@ -30,12 +30,12 @@ namespace Xenu
 //     next one arrives.
 class CameraStream
 {
-public:
+  public:
     struct Stats
     {
-        uint64_t starts    = 0;
-        uint64_t pushed    = 0;
-        uint64_t rejected  = 0;
+        uint64_t starts = 0;
+        uint64_t pushed = 0;
+        uint64_t rejected = 0;
         uint64_t delivered = 0;
     };
 
@@ -46,7 +46,7 @@ public:
     void Configure(unsigned width, unsigned height)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        m_width  = width;
+        m_width = width;
         m_height = height;
         std::vector<uint32_t>().swap(m_pending);
         m_pending_stamp = 0;
@@ -60,20 +60,14 @@ public:
         return m_starts.fetch_add(1, std::memory_order_relaxed) == 0;
     }
 
-    void Stop()
-    {
-        m_started.store(false, std::memory_order_release);
-    }
+    void Stop() { m_started.store(false, std::memory_order_release); }
 
-    bool Started() const
-    {
-        return m_started.load(std::memory_order_acquire);
-    }
+    bool Started() const { return m_started.load(std::memory_order_acquire); }
 
     void Size(unsigned& width, unsigned& height) const
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        width  = m_width;
+        width = m_width;
         height = m_height;
     }
 
@@ -101,11 +95,12 @@ public:
     /// the live one, or the blank while `silenced` or before the first push.
     /// Evaluated per frame rather than on a mode change, so every peer of a
     /// netplay session is holding the same constant by the same frame.
-    template <typename Sink>
-    bool Deliver(bool silenced, Sink&& sink)
+    template <typename Sink> bool Deliver(bool silenced, Sink&& sink)
     {
         if (!m_started.load(std::memory_order_acquire))
+        {
             return false;
+        }
         const bool again = m_redeliver.exchange(false, std::memory_order_acq_rel);
 
         unsigned width = 0;
@@ -113,15 +108,19 @@ public:
         bool live = false;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            width  = m_width;
+            width = m_width;
             height = m_height;
             if (width == 0 || height == 0)
+            {
                 return false;
+            }
             live = !silenced && m_pending_stamp != 0;
             if (live)
             {
                 if (!again && m_held == Held::Live && m_held_stamp == m_pending_stamp)
+                {
                     return false;
+                }
                 // A copy, not a swap: the pending picture is what the next start
                 // redelivers.
                 m_out = m_pending;
@@ -133,9 +132,13 @@ public:
         if (!live)
         {
             if (!again && m_held == Held::Blank)
+            {
                 return false;
+            }
             if (m_blank.size() != pixels)
+            {
                 m_blank.assign(pixels, k_blank);
+            }
         }
         m_held = live ? Held::Live : Held::Blank;
         sink(live ? m_out.data() : m_blank.data(), width, height, static_cast<size_t>(width) * 4);
@@ -164,21 +167,26 @@ public:
     Stats GetStats() const
     {
         Stats stats;
-        stats.starts    = m_starts.load(std::memory_order_relaxed);
-        stats.pushed    = m_pushed.load(std::memory_order_relaxed);
-        stats.rejected  = m_rejected.load(std::memory_order_relaxed);
+        stats.starts = m_starts.load(std::memory_order_relaxed);
+        stats.pushed = m_pushed.load(std::memory_order_relaxed);
+        stats.rejected = m_rejected.load(std::memory_order_relaxed);
         stats.delivered = m_delivered.load(std::memory_order_relaxed);
         return stats;
     }
 
-private:
-    enum class Held { Nothing, Blank, Live };
+  private:
+    enum class Held
+    {
+        Nothing,
+        Blank,
+        Live
+    };
 
-    mutable std::mutex m_mutex;         // the five below
-    unsigned m_width  = 0;
+    mutable std::mutex m_mutex; // the five below
+    unsigned m_width = 0;
     unsigned m_height = 0;
     std::vector<uint32_t> m_pending;
-    uint64_t m_pending_stamp = 0;       // 0 = no picture has been pushed
+    uint64_t m_pending_stamp = 0; // 0 = no picture has been pushed
     uint64_t m_next_stamp = 0;
 
     // Emulation thread only.

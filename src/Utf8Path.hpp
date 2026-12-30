@@ -45,7 +45,7 @@ inline std::string PathToUtf8(const std::filesystem::path& path)
 // pushed into a folder the app could not read (2026-12-24).
 enum class FileState
 {
-    Missing,    // nothing there, or something that is not a file
+    Missing, // nothing there, or something that is not a file
     Present,
     Unreadable, // cannot be looked at: it may well be there, so never "missing"
 };
@@ -53,10 +53,14 @@ enum class FileState
 inline FileState ClassifyFile(const std::filesystem::file_status& status, const std::error_code& ec)
 {
     if (status.type() == std::filesystem::file_type::not_found)
+    {
         return FileState::Missing;
+    }
     // none: the look failed. unknown: it is there and its attributes are refused.
     if (status.type() == std::filesystem::file_type::none || status.type() == std::filesystem::file_type::unknown)
+    {
         return ec || status.type() == std::filesystem::file_type::unknown ? FileState::Unreadable : FileState::Missing;
+    }
     return status.type() == std::filesystem::file_type::regular ? FileState::Present : FileState::Missing;
 }
 
@@ -66,7 +70,9 @@ inline FileState CheckFile(const std::filesystem::path& path, std::string* why =
     std::error_code ec;
     const FileState state = ClassifyFile(std::filesystem::status(path, ec), ec);
     if (why && state == FileState::Unreadable)
+    {
         *why = ec ? ec.message() : "its attributes are refused";
+    }
     return state;
 }
 
@@ -76,9 +82,13 @@ inline FileState CheckReadableFile(const std::filesystem::path& path, std::strin
 {
     const FileState state = CheckFile(path, why);
     if (state != FileState::Present || std::ifstream(path, std::ios::binary))
+    {
         return state;
+    }
     if (why)
+    {
         *why = "it cannot be opened";
+    }
     return FileState::Unreadable;
 }
 
@@ -109,8 +119,12 @@ inline std::string NativeContentPath(std::string path)
 {
 #ifdef _WIN32
     for (char& c : path)
+    {
         if (c == '/')
+        {
             c = '\\';
+        }
+    }
 #endif
     return path;
 }

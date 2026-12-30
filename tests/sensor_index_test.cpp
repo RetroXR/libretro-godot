@@ -21,7 +21,10 @@ static int g_failures = 0;
 static void Check(bool ok, const char* what)
 {
     std::printf("  %s  %s\n", ok ? "PASS" : "FAIL", what);
-    if (!ok) ++g_failures;
+    if (!ok)
+    {
+        ++g_failures;
+    }
 }
 
 // How many sub-devices a frontend carries is the frontend's business, not the
@@ -54,13 +57,11 @@ static void TestPlainValueReadsAsTheController()
 
     unsigned index = 99;
     unsigned base = 99;
-    Check(RetroSensorSplit(RETRO_SENSOR_ACCELEROMETER_Z, CARRIED, index, base),
-          "a plain id is accepted");
+    Check(RetroSensorSplit(RETRO_SENSOR_ACCELEROMETER_Z, CARRIED, index, base), "a plain id is accepted");
     Check(index == 0u, "and names sub-device 0");
     Check(base == (unsigned)RETRO_SENSOR_ACCELEROMETER_Z, "with the id it arrived as");
 
-    Check(RetroSensorSplit(RETRO_SENSOR_GYROSCOPE_ENABLE, CARRIED, index, base),
-          "a plain action is accepted");
+    Check(RetroSensorSplit(RETRO_SENSOR_GYROSCOPE_ENABLE, CARRIED, index, base), "a plain action is accepted");
     Check(index == 0u, "and names sub-device 0 too");
     Check(base == (unsigned)RETRO_SENSOR_GYROSCOPE_ENABLE, "with the action it arrived as");
 }
@@ -121,8 +122,7 @@ static void TestNoCollision()
     // The whole scheme rests on every real value fitting under the shift. If an
     // id ever grew past 255, sub-device 1's accelerometer would arrive looking
     // like somebody's plain id and be answered with the wrong device's motion.
-    Check(RETRO_SENSOR_ILLUMINANCE < (1 << RETRO_SENSOR_INDEX_SHIFT),
-          "the largest id fits under the shift");
+    Check(RETRO_SENSOR_ILLUMINANCE < (1 << RETRO_SENSOR_INDEX_SHIFT), "the largest id fits under the shift");
     Check(RETRO_SENSOR_ILLUMINANCE_DISABLE < (1 << RETRO_SENSOR_INDEX_SHIFT),
           "the largest action fits under the shift");
     Check(RETRO_SENSOR_SUBDEVICE(1, RETRO_SENSOR_ACCELEROMETER_X) > RETRO_SENSOR_ILLUMINANCE,
@@ -138,7 +138,6 @@ int main()
     TestSubDeviceRoundTrips();
     TestUncarriedIndexIsRefused();
     TestNoCollision();
-    std::printf("\n%s (%d failure%s)\n", g_failures ? "FAILED" : "ALL PASS",
-                g_failures, g_failures == 1 ? "" : "s");
+    std::printf("\n%s (%d failure%s)\n", g_failures ? "FAILED" : "ALL PASS", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;
 }

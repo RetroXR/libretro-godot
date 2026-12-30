@@ -112,7 +112,9 @@ void CALLBACK FiberEntry(void* param)
 Handle Current()
 {
     if (!IsThreadAFiber())
+    {
         return ConvertThreadToFiberEx(nullptr, FIBER_FLAG_FLOAT_SWITCH);
+    }
     return GetCurrentFiber();
 }
 
@@ -120,14 +122,15 @@ Handle Create(size_t stack_size, void (*entry)())
 {
     // Reserved, not committed: the pages arrive as the stack grows into them,
     // behind a guard page, as on a thread's own stack.
-    return CreateFiberEx(64 * 1024, stack_size, FIBER_FLAG_FLOAT_SWITCH, FiberEntry,
-                         reinterpret_cast<void*>(entry));
+    return CreateFiberEx(64 * 1024, stack_size, FIBER_FLAG_FLOAT_SWITCH, FiberEntry, reinterpret_cast<void*>(entry));
 }
 
 void Delete(Handle co)
 {
     if (co)
+    {
         DeleteFiber(co);
+    }
 }
 
 void Switch(Handle to)
@@ -147,19 +150,25 @@ Handle Current()
 Handle Create(size_t stack_size, void (*entry)())
 {
     if (stack_size > 0x7fffffffu)
+    {
         stack_size = 0x7fffffffu;
+    }
     // libco's entry takes nothing; the first switch hands it over. Only the
     // thread that creates a cothread switches to it first.
     cothread_t co = co_create(static_cast<unsigned>(stack_size), Entry);
     if (co)
+    {
         t_entry = entry;
+    }
     return co;
 }
 
 void Delete(Handle co)
 {
     if (co)
+    {
         co_delete(static_cast<cothread_t>(co));
+    }
 }
 
 void Switch(Handle to)

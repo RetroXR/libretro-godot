@@ -20,9 +20,9 @@ namespace
 // c_str()s handed out point into it.
 struct PeekContext
 {
-    OptionsHandler*  options = nullptr;
-    PeekDirectories  directories;
-    std::string      core_path;
+    OptionsHandler* options = nullptr;
+    PeekDirectories directories;
+    std::string core_path;
 };
 
 // retro_environment_t is a plain C function pointer with no user-data argument,
@@ -33,7 +33,9 @@ thread_local PeekContext* t_peek = nullptr;
 void RETRO_CALLCONV PeekLog(retro_log_level level, const char* fmt, ...)
 {
     if (level < RETRO_LOG_WARN || !fmt)
+    {
         return;
+    }
 
     va_list args;
     va_start(args, fmt);
@@ -49,7 +51,9 @@ void RETRO_CALLCONV PeekLog(retro_log_level level, const char* fmt, ...)
 bool AnswerDirectory(const std::string& directory, void* data)
 {
     if (data)
+    {
         *static_cast<const char**>(data) = directory.c_str();
+    }
     return true;
 }
 
@@ -57,7 +61,9 @@ bool PeekEnvironment(unsigned cmd, void* data)
 {
     PeekContext* peek = t_peek;
     if (!peek || !peek->options)
+    {
         return false;
+    }
 
     switch (cmd)
     {
@@ -100,12 +106,16 @@ bool PeekEnvironment(unsigned cmd, void* data)
     // pointer a core may call anyway.
     case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
         if (data)
+        {
             static_cast<retro_log_callback*>(data)->log = PeekLog;
+        }
         return true;
 
     case RETRO_ENVIRONMENT_GET_LANGUAGE:
         if (data)
+        {
             *static_cast<unsigned*>(data) = Wrapper::GetLanguage();
+        }
         return true;
 
     default:
@@ -129,8 +139,8 @@ bool PeekCoreOptions(const std::string& core_path, const PeekDirectories& direct
         return false;
     }
 
-    auto set_environment = reinterpret_cast<decltype(&::retro_set_environment)>(
-        DynLib_Sym(handle, "retro_set_environment"));
+    auto set_environment =
+        reinterpret_cast<decltype(&::retro_set_environment)>(DynLib_Sym(handle, "retro_set_environment"));
     if (!set_environment)
     {
         LogError("PeekCoreOptions: no retro_set_environment in " + core_path);
@@ -139,9 +149,9 @@ bool PeekCoreOptions(const std::string& core_path, const PeekDirectories& direct
     }
 
     PeekContext peek;
-    peek.options     = &out;
+    peek.options = &out;
     peek.directories = directories;
-    peek.core_path   = core_path;
+    peek.core_path = core_path;
 
     t_peek = &peek;
     set_environment(PeekEnvironment);

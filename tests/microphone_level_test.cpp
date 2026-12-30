@@ -15,11 +15,14 @@ static int g_failures = 0;
 static void Check(bool ok, const char* what)
 {
     std::printf("  %s  %s\n", ok ? "PASS" : "FAIL", what);
-    if (!ok) ++g_failures;
+    if (!ok)
+    {
+        ++g_failures;
+    }
 }
 
 static constexpr double kRate = 48000.0;
-static constexpr double kTau  = 6.283185307179586;
+static constexpr double kTau = 6.283185307179586;
 
 // Interleaved stereo, both channels the same, as Godot delivers a mono device.
 static std::vector<float> Tone(size_t frames, double hz, double amplitude, double offset = 0.0)
@@ -28,7 +31,7 @@ static std::vector<float> Tone(size_t frames, double hz, double amplitude, doubl
     for (size_t i = 0; i < frames; ++i)
     {
         const float v = static_cast<float>(offset + amplitude * std::sin(kTau * hz * static_cast<double>(i) / kRate));
-        out[i * 2]     = v;
+        out[i * 2] = v;
         out[i * 2 + 1] = v;
     }
     return out;
@@ -84,7 +87,7 @@ static void TestOffsetIsRemoved()
 
     // The seeded filter is what makes this true: an offset is gone from the
     // first sample rather than decaying over the first block.
-    const MicrophoneLevel plain  = Measure(Tone(960, 1000.0, 0.5));
+    const MicrophoneLevel plain = Measure(Tone(960, 1000.0, 0.5));
     const MicrophoneLevel offset = Measure(Tone(960, 1000.0, 0.5, 0.3));
     Check(Near(offset.rms, plain.rms, plain.rms * 0.01), "and does not inflate a tone measured with it");
 }
@@ -119,14 +122,16 @@ static void TestStereoIsMixed()
     const std::vector<float> mono = Tone(960, 1000.0, 0.5);
     for (size_t i = 0; i < 960; ++i)
     {
-        opposed[i * 2]     = mono[i * 2];
+        opposed[i * 2] = mono[i * 2];
         opposed[i * 2 + 1] = -mono[i * 2];
     }
     Check(Measure(opposed).rms < 1e-6f, "two channels in opposition cancel");
 
     std::vector<float> one_sided(960 * 2, 0.0f);
     for (size_t i = 0; i < 960; ++i)
+    {
         one_sided[i * 2] = mono[i * 2];
+    }
     Check(Near(Measure(one_sided).rms, Measure(mono).rms * 0.5, 0.005), "one channel alone reads half");
 }
 
@@ -141,8 +146,7 @@ static void TestDegenerate()
     Check(MicrophoneLevelMeter::Measure(frames.data(), 960, std::nan(""), 1.0f).rms == 0.0f, "a NaN rate is zero");
     Check(MicrophoneLevelMeter::Measure(frames.data(), 960, kRate, std::nan("")).rms == 0.0f, "a NaN gain is zero");
     const MicrophoneLevel unity = Measure(frames, 1.0f);
-    Check(Near(Measure(frames, 1e9f).peak, unity.peak * 64.0, unity.peak * 0.001),
-          "an absurd gain is clamped to 64");
+    Check(Near(Measure(frames, 1e9f).peak, unity.peak * 64.0, unity.peak * 0.001), "an absurd gain is clamped to 64");
 }
 
 int main()
@@ -156,7 +160,6 @@ int main()
     TestBlockSizeIrrelevant();
     TestStereoIsMixed();
     TestDegenerate();
-    std::printf("\n%s (%d failure%s)\n", g_failures ? "FAILED" : "ALL PASS",
-                g_failures, g_failures == 1 ? "" : "s");
+    std::printf("\n%s (%d failure%s)\n", g_failures ? "FAILED" : "ALL PASS", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;
 }

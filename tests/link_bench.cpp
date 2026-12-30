@@ -39,13 +39,22 @@
 namespace Xenu
 {
 thread_local Wrapper* g_bench_current = nullptr;
-Wrapper* CurrentThreadWrapper() { return g_bench_current; }
-void SwitchThreadWrapper(Wrapper* w) { g_bench_current = w; }
+Wrapper* CurrentThreadWrapper()
+{
+    return g_bench_current;
+}
+void SwitchThreadWrapper(Wrapper* w)
+{
+    g_bench_current = w;
+}
 
 void Debug::Log_(const std::string&, const char*) {}
 void Debug::LogOK_(const std::string&, const char*) {}
 void Debug::LogWarning_(const std::string&, const char*) {}
-void Debug::LogError_(const std::string& m, const char* c) { std::printf("  [log] %s: %s\n", c, m.c_str()); }
+void Debug::LogError_(const std::string& m, const char* c)
+{
+    std::printf("  [log] %s: %s\n", c, m.c_str());
+}
 }
 
 using Xenu::LinkCoordinator;
@@ -60,7 +69,10 @@ static const uint64_t GBA_HZ = 0x1000000ull;
 // a four-way party has headroom the constant does not use.
 static uint64_t g_grain = 256;
 
-static Wrapper* Fake(uintptr_t id) { return reinterpret_cast<Wrapper*>(id); }
+static Wrapper* Fake(uintptr_t id)
+{
+    return reinterpret_cast<Wrapper*>(id);
+}
 
 /// Stand-in for emulating one grain's worth of cycles.
 ///
@@ -96,7 +108,7 @@ static Result RunParty(unsigned machines, uint64_t cycles, uint64_t work_ns)
     LinkCoordinator& c = LinkCoordinator::Get();
 
     std::vector<Wrapper*> owners;
-    std::vector<retro_link_port_t *> handles(machines, nullptr);
+    std::vector<retro_link_port_t*> handles(machines, nullptr);
     std::vector<std::pair<Wrapper*, unsigned>> ports;
 
     for (unsigned i = 0; i < machines; ++i)
@@ -122,33 +134,35 @@ static Result RunParty(unsigned machines, uint64_t cycles, uint64_t work_ns)
 
     for (unsigned i = 0; i < machines; ++i)
     {
-        threads.emplace_back([&, i]() {
-            while (!go.load(std::memory_order_acquire))
+        threads.emplace_back(
+            [&, i]()
             {
-                std::this_thread::yield();
-            }
-            // Frames of a GBA's span, as link interface v1 has a core run
-            // them: a frame-start advance, a grain at a time to the frame's
-            // end, and a frame-end publish.
-            const uint64_t span = 280896;
-            Xenu::g_bench_current = owners[i];
-            uint64_t now = 0;
-            while (now < cycles)
-            {
-                c.FrameStart(owners[i]);
-                const uint64_t end = now + span;
-                c.Advance(handles[i], now, now + g_grain, now, nullptr);
-                while (now < end)
+                while (!go.load(std::memory_order_acquire))
                 {
-                    BurnNanos(work_ns);
-                    const uint64_t want = std::min(now + g_grain, end);
-                    const uint64_t grant = c.Advance(handles[i], now, now + g_grain, want, nullptr);
-                    now = grant == RETRO_LINK_UNBOUNDED ? want : std::min(std::max(grant, now), end);
+                    std::this_thread::yield();
                 }
-                c.Advance(handles[i], end, end + g_grain, end, nullptr);
-                c.FrameEnd(owners[i]);
-            }
-        });
+                // Frames of a GBA's span, as link interface v1 has a core run
+                // them: a frame-start advance, a grain at a time to the frame's
+                // end, and a frame-end publish.
+                const uint64_t span = 280896;
+                Xenu::g_bench_current = owners[i];
+                uint64_t now = 0;
+                while (now < cycles)
+                {
+                    c.FrameStart(owners[i]);
+                    const uint64_t end = now + span;
+                    c.Advance(handles[i], now, now + g_grain, now, nullptr);
+                    while (now < end)
+                    {
+                        BurnNanos(work_ns);
+                        const uint64_t want = std::min(now + g_grain, end);
+                        const uint64_t grant = c.Advance(handles[i], now, now + g_grain, want, nullptr);
+                        now = grant == RETRO_LINK_UNBOUNDED ? want : std::min(std::max(grant, now), end);
+                    }
+                    c.Advance(handles[i], end, end + g_grain, end, nullptr);
+                    c.FrameEnd(owners[i]);
+                }
+            });
     }
 
     const auto started = std::chrono::steady_clock::now();
@@ -176,7 +190,7 @@ static Result RunParty(unsigned machines, uint64_t cycles, uint64_t work_ns)
 
 int main(int argc, char** argv)
 {
-    uint64_t cycles = 2000000;   // ~0.12 s of emulated GBA time
+    uint64_t cycles = 2000000; // ~0.12 s of emulated GBA time
     uint64_t work_ns = 0;
     unsigned only = 0;
     unsigned repeat = 1;
@@ -184,11 +198,26 @@ int main(int argc, char** argv)
     for (int i = 1; i < argc; ++i)
     {
         const std::string a = argv[i];
-        if (a.rfind("--cycles=", 0) == 0)        cycles = std::strtoull(a.c_str() + 9, nullptr, 10);
-        else if (a.rfind("--work-ns=", 0) == 0)  work_ns = std::strtoull(a.c_str() + 10, nullptr, 10);
-        else if (a.rfind("--machines=", 0) == 0) only = static_cast<unsigned>(std::strtoul(a.c_str() + 11, nullptr, 10));
-        else if (a.rfind("--repeat=", 0) == 0)   repeat = static_cast<unsigned>(std::strtoul(a.c_str() + 9, nullptr, 10));
-        else if (a.rfind("--grain=", 0) == 0)    g_grain = std::strtoull(a.c_str() + 8, nullptr, 10);
+        if (a.rfind("--cycles=", 0) == 0)
+        {
+            cycles = std::strtoull(a.c_str() + 9, nullptr, 10);
+        }
+        else if (a.rfind("--work-ns=", 0) == 0)
+        {
+            work_ns = std::strtoull(a.c_str() + 10, nullptr, 10);
+        }
+        else if (a.rfind("--machines=", 0) == 0)
+        {
+            only = static_cast<unsigned>(std::strtoul(a.c_str() + 11, nullptr, 10));
+        }
+        else if (a.rfind("--repeat=", 0) == 0)
+        {
+            repeat = static_cast<unsigned>(std::strtoul(a.c_str() + 9, nullptr, 10));
+        }
+        else if (a.rfind("--grain=", 0) == 0)
+        {
+            g_grain = std::strtoull(a.c_str() + 8, nullptr, 10);
+        }
         else
         {
             std::printf("unknown argument '%s'\n", a.c_str());
@@ -197,12 +226,10 @@ int main(int argc, char** argv)
     }
 
     std::printf("link_bench: %llu emulated cycles per machine, grain %llu, work %llu ns/grain\n",
-                static_cast<unsigned long long>(cycles),
-                static_cast<unsigned long long>(g_grain),
+                static_cast<unsigned long long>(cycles), static_cast<unsigned long long>(g_grain),
                 static_cast<unsigned long long>(work_ns));
-    std::printf("%-9s %10s %12s %12s %12s %9s %9s\n",
-                "machines", "wall ms", "advances", "parks", "wakes",
-                "park/adv", "wake/adv");
+    std::printf("%-9s %10s %12s %12s %12s %9s %9s\n", "machines", "wall ms", "advances", "parks", "wakes", "park/adv",
+                "wake/adv");
 
     int failures = 0;
     for (unsigned n = 2; n <= 4; ++n)
@@ -220,13 +247,13 @@ int main(int argc, char** argv)
                 ++failures;
                 continue;
             }
-            const double per_adv = r.advance_calls ? static_cast<double>(r.advance_waits) / static_cast<double>(r.advance_calls) : 0.0;
-            const double wake_adv = r.advance_calls ? static_cast<double>(r.wakes) / static_cast<double>(r.advance_calls) : 0.0;
-            std::printf("%-9u %10.1f %12llu %12llu %12llu %9.3f %9.3f\n",
-                        n, r.wall_ms,
+            const double per_adv =
+                r.advance_calls ? static_cast<double>(r.advance_waits) / static_cast<double>(r.advance_calls) : 0.0;
+            const double wake_adv =
+                r.advance_calls ? static_cast<double>(r.wakes) / static_cast<double>(r.advance_calls) : 0.0;
+            std::printf("%-9u %10.1f %12llu %12llu %12llu %9.3f %9.3f\n", n, r.wall_ms,
                         static_cast<unsigned long long>(r.advance_calls),
-                        static_cast<unsigned long long>(r.advance_waits),
-                        static_cast<unsigned long long>(r.wakes),
+                        static_cast<unsigned long long>(r.advance_waits), static_cast<unsigned long long>(r.wakes),
                         per_adv, wake_adv);
         }
     }

@@ -13,7 +13,7 @@ class Wrapper;
 /// iteration). Mirror of ThreadCommand, which flows the other direction.
 class EmuThreadCommand
 {
-public:
+  public:
     EmuThreadCommand() = default;
     virtual ~EmuThreadCommand() = default;
 
@@ -29,35 +29,33 @@ public:
 /// savestate_ready(data, frame) on the main thread (empty data on failure).
 class EmuThreadCommandSaveState : public EmuThreadCommand
 {
-public:
+  public:
     explicit EmuThreadCommandSaveState(int context) : m_context(context) {}
 
     void Execute(Wrapper& wrapper) override;
     void Abandon(Wrapper& wrapper) override;
 
-private:
-    int m_context;   // retro_savestate_context the core is told while it writes
+  private:
+    int m_context; // retro_savestate_context the core is told while it writes
 };
 
 /// retro_unserialize a savestate on the emulation thread, reset the netplay
 /// input schedule and frame counter, then emit savestate_loaded(ok).
 class EmuThreadCommandLoadState : public EmuThreadCommand
 {
-public:
+  public:
     EmuThreadCommandLoadState(godot::PackedByteArray data, int64_t frame, int context)
-        : m_data(std::move(data))
-        , m_frame(frame)
-        , m_context(context)
+        : m_data(std::move(data)), m_frame(frame), m_context(context)
     {
     }
 
     void Execute(Wrapper& wrapper) override;
     void Abandon(Wrapper& wrapper) override;
 
-private:
+  private:
     godot::PackedByteArray m_data;
     int64_t m_frame;
-    int m_context;   // retro_savestate_context the state was written in
+    int m_context; // retro_savestate_context the state was written in
 };
 
 /// retro_reset on the emulation thread: the front-panel reset switch. The core
@@ -66,7 +64,7 @@ private:
 /// the caller the way a stop/start restart does.
 class EmuThreadCommandReset : public EmuThreadCommand
 {
-public:
+  public:
     void Execute(Wrapper& wrapper) override;
 };
 
@@ -75,16 +73,12 @@ public:
 /// thread mid-retro_run.
 class EmuThreadCommandSetPortDevice : public EmuThreadCommand
 {
-public:
-    EmuThreadCommandSetPortDevice(uint32_t port, uint32_t device)
-        : m_port(port)
-        , m_device(device)
-    {
-    }
+  public:
+    EmuThreadCommandSetPortDevice(uint32_t port, uint32_t device) : m_port(port), m_device(device) {}
 
     void Execute(Wrapper& wrapper) override;
 
-private:
+  private:
     uint32_t m_port;
     uint32_t m_device;
 };
@@ -94,16 +88,14 @@ private:
 /// never be mutated concurrently from the main thread.
 class EmuThreadCommandSetCoreOption : public EmuThreadCommand
 {
-public:
-    EmuThreadCommandSetCoreOption(std::string key, std::string value)
-        : m_key(std::move(key))
-        , m_value(std::move(value))
+  public:
+    EmuThreadCommandSetCoreOption(std::string key, std::string value) : m_key(std::move(key)), m_value(std::move(value))
     {
     }
 
     void Execute(Wrapper& wrapper) override;
 
-private:
+  private:
     std::string m_key;
     std::string m_value;
 };
@@ -113,18 +105,15 @@ private:
 /// a core while retro_run is active.
 class EmuThreadCommandKeyboardEvent : public EmuThreadCommand
 {
-public:
+  public:
     EmuThreadCommandKeyboardEvent(uint32_t port, uint32_t keycode, bool down, uint32_t character)
-        : m_port(port)
-        , m_keycode(keycode)
-        , m_down(down)
-        , m_character(character)
+        : m_port(port), m_keycode(keycode), m_down(down), m_character(character)
     {
     }
 
     void Execute(Wrapper& wrapper) override;
 
-private:
+  private:
     uint32_t m_port;
     uint32_t m_keycode;
     bool m_down;
@@ -135,30 +124,24 @@ private:
 /// flush the old file, point at the new path, load its content into SAVE_RAM.
 class EmuThreadCommandSetSram : public EmuThreadCommand
 {
-public:
-    explicit EmuThreadCommandSetSram(std::string path)
-        : m_path(std::move(path))
-    {
-    }
+  public:
+    explicit EmuThreadCommandSetSram(std::string path) : m_path(std::move(path)) {}
 
     void Execute(Wrapper& wrapper) override;
 
-private:
+  private:
     std::string m_path;
 };
 
 /// Hot-swap of the SECOND save region's file (a PlayStation's slot-2 card).
 class EmuThreadCommandSetSramB : public EmuThreadCommand
 {
-public:
-    EmuThreadCommandSetSramB(std::string path, unsigned memory_id)
-        : m_path(std::move(path)), m_memory_id(memory_id)
-    {
-    }
+  public:
+    EmuThreadCommandSetSramB(std::string path, unsigned memory_id) : m_path(std::move(path)), m_memory_id(memory_id) {}
 
     void Execute(Wrapper& wrapper) override;
 
-private:
+  private:
     std::string m_path;
     unsigned m_memory_id;
 };
@@ -166,7 +149,7 @@ private:
 /// Dirty-check flush of SRAM to its backing file, on demand.
 class EmuThreadCommandFlushSram : public EmuThreadCommand
 {
-public:
+  public:
     void Execute(Wrapper& wrapper) override;
 };
 
@@ -174,7 +157,7 @@ public:
 /// disk_control_ready(has_control, count, current_index, ejected).
 class EmuThreadCommandDiskInfo : public EmuThreadCommand
 {
-public:
+  public:
     void Execute(Wrapper& wrapper) override;
     void Abandon(Wrapper& wrapper) override;
 };
@@ -183,23 +166,20 @@ public:
 /// disk_control_ready with the updated state.
 class EmuThreadCommandSetDiskEjected : public EmuThreadCommand
 {
-public:
-    explicit EmuThreadCommandSetDiskEjected(bool ejected)
-        : m_ejected(ejected)
-    {
-    }
+  public:
+    explicit EmuThreadCommandSetDiskEjected(bool ejected) : m_ejected(ejected) {}
 
     void Execute(Wrapper& wrapper) override;
     void Abandon(Wrapper& wrapper) override;
 
-private:
+  private:
     bool m_ejected;
 };
 
 /// Read the core's accessory media readers and emit accessory_readers_changed.
 class EmuThreadCommandAccessoryReaders : public EmuThreadCommand
 {
-public:
+  public:
     void Execute(Wrapper& wrapper) override;
     void Abandon(Wrapper& wrapper) override;
 };
@@ -208,18 +188,16 @@ public:
 /// accessory_media_done and the readers.
 class EmuThreadCommandAccessoryMedia : public EmuThreadCommand
 {
-public:
+  public:
     EmuThreadCommandAccessoryMedia(uint32_t reader, bool insert, std::string path)
-        : m_reader(reader)
-        , m_insert(insert)
-        , m_path(std::move(path))
+        : m_reader(reader), m_insert(insert), m_path(std::move(path))
     {
     }
 
     void Execute(Wrapper& wrapper) override;
     void Abandon(Wrapper& wrapper) override;
 
-private:
+  private:
     uint32_t m_reader;
     bool m_insert;
     std::string m_path;
@@ -229,18 +207,16 @@ private:
 /// (EnvironmentHandler::AttachUnitImage), then re-emit disk_control_ready.
 class EmuThreadCommandAttachUnitImage : public EmuThreadCommand
 {
-public:
+  public:
     EmuThreadCommandAttachUnitImage(std::string unit, std::string path, bool select_first = false)
-        : m_unit(std::move(unit))
-        , m_path(std::move(path))
-        , m_select_first(select_first)
+        : m_unit(std::move(unit)), m_path(std::move(path)), m_select_first(select_first)
     {
     }
 
     void Execute(Wrapper& wrapper) override;
     void Abandon(Wrapper& wrapper) override;
 
-private:
+  private:
     std::string m_unit;
     std::string m_path;
     bool m_select_first;
@@ -251,17 +227,13 @@ private:
 /// disk_control_ready. The tray must be open; the caller closes it after.
 class EmuThreadCommandReplaceDisk : public EmuThreadCommand
 {
-public:
-    EmuThreadCommandReplaceDisk(uint32_t index, std::string path)
-        : m_index(index)
-        , m_path(std::move(path))
-    {
-    }
+  public:
+    EmuThreadCommandReplaceDisk(uint32_t index, std::string path) : m_index(index), m_path(std::move(path)) {}
 
     void Execute(Wrapper& wrapper) override;
     void Abandon(Wrapper& wrapper) override;
 
-private:
+  private:
     uint32_t m_index;
     std::string m_path;
 };

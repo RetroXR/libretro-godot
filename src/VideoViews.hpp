@@ -12,8 +12,8 @@
 namespace Xenu
 {
 
-constexpr unsigned kVideoViewsMax = 8;   // RETRO_VIDEO_VIEWS_MAX
-constexpr unsigned kViewEyeNone = 0;     // RETRO_VIDEO_VIEW_EYE_NONE
+constexpr unsigned kVideoViewsMax = 8; // RETRO_VIDEO_VIEWS_MAX
+constexpr unsigned kViewEyeNone = 0;   // RETRO_VIDEO_VIEW_EYE_NONE
 constexpr unsigned kViewEyeLeft = 1;
 constexpr unsigned kViewEyeRight = 2;
 
@@ -35,7 +35,9 @@ struct VideoView
 inline bool ValidateVideoViews(const std::vector<VideoView>& views)
 {
     if (views.size() > kVideoViewsMax)
+    {
         return false;
+    }
 
     unsigned none[kVideoViewsMax] = {};
     unsigned left[kVideoViewsMax] = {};
@@ -47,20 +49,37 @@ inline bool ValidateVideoViews(const std::vector<VideoView>& views)
     for (const VideoView& v : views)
     {
         if (v.width == 0 || v.height == 0)
+        {
             return false;
+        }
         if (v.aspect > 0.0f && (v.aspect < 0.01f || v.aspect > 100.0f))
+        {
             return false;
+        }
         if (v.screen >= kVideoViewsMax)
+        {
             return false;
+        }
         switch (v.eye)
         {
-        case kViewEyeNone: ++none[v.screen]; break;
-        case kViewEyeLeft: ++left[v.screen]; first_left[v.screen] = &v; break;
-        case kViewEyeRight: ++right[v.screen]; first_right[v.screen] = &v; break;
-        default: return false;
+        case kViewEyeNone:
+            ++none[v.screen];
+            break;
+        case kViewEyeLeft:
+            ++left[v.screen];
+            first_left[v.screen] = &v;
+            break;
+        case kViewEyeRight:
+            ++right[v.screen];
+            first_right[v.screen] = &v;
+            break;
+        default:
+            return false;
         }
         if (v.screen + 1 > screens)
+        {
             screens = v.screen + 1;
+        }
     }
 
     for (uint32_t s = 0; s < screens; ++s)
@@ -70,7 +89,9 @@ inline bool ValidateVideoViews(const std::vector<VideoView>& views)
                           first_left[s]->width == first_right[s]->width &&
                           first_left[s]->height == first_right[s]->height;
         if (!mono && !pair)
-            return false;   // a gap in the numbering lands here too
+        {
+            return false; // a gap in the numbering lands here too
+        }
     }
     return true;
 }
@@ -80,12 +101,15 @@ inline bool ValidateVideoViews(const std::vector<VideoView>& views)
 inline bool VideoViewsFit(const std::vector<VideoView>& views, uint32_t frame_width, uint32_t frame_height)
 {
     if (frame_width == 0 || frame_height == 0)
+    {
         return false;
+    }
     for (const VideoView& v : views)
     {
-        if (static_cast<uint64_t>(v.x) + v.width > frame_width ||
-            static_cast<uint64_t>(v.y) + v.height > frame_height)
+        if (static_cast<uint64_t>(v.x) + v.width > frame_width || static_cast<uint64_t>(v.y) + v.height > frame_height)
+        {
             return false;
+        }
     }
     return true;
 }
@@ -94,7 +118,9 @@ inline bool VideoViewsFit(const std::vector<VideoView>& views, uint32_t frame_wi
 inline float VideoViewAspect(const VideoView& v)
 {
     if (v.aspect > 0.0f)
+    {
         return v.aspect;
+    }
     return v.height ? static_cast<float>(v.width) / static_cast<float>(v.height) : 0.0f;
 }
 

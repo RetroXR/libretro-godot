@@ -70,7 +70,8 @@ std::string Wrapper::ResolveCorePath(const std::string& root_directory, const st
 
     static const char* const suffixes[] = {
 #ifdef __ANDROID__
-        "_libretro_android.so", "_libretro.so",
+        "_libretro_android.so",
+        "_libretro.so",
 #elif defined(__linux__)
         "_libretro.so",
 #elif defined(__APPLE__)
@@ -84,12 +85,15 @@ std::string Wrapper::ResolveCorePath(const std::string& root_directory, const st
     {
         std::filesystem::path candidate = cores_dir / Xenu::PathFromUtf8(core_name + suffix);
         if (Xenu::IsRegularFile(candidate))
+        {
             return Xenu::PathToUtf8(candidate);
+        }
     }
     return Xenu::PathToUtf8(cores_dir / Xenu::PathFromUtf8(core_name + suffixes[0]));
 }
 
-void Wrapper::StartContent(const std::string& root_directory, const std::string& core_name, const std::string& game_path)
+void Wrapper::StartContent(const std::string& root_directory, const std::string& core_name,
+                           const std::string& game_path)
 {
     StartSubsystemContent(root_directory, core_name, game_path, std::string(), {});
 }
@@ -165,9 +169,12 @@ void Wrapper::StartSubsystemContent(const std::string& root_directory, const std
     m_memory_descriptors.clear();
     m_memory_addrspaces.clear();
     m_supports_achievements = true;
-    std::string system_directory = Xenu::PathToUtf8(Xenu::PathFromUtf8(root_directory) / "system" / Xenu::PathFromUtf8(core_name));
-    std::string save_directory = Xenu::PathToUtf8(Xenu::PathFromUtf8(root_directory) / "save" / Xenu::PathFromUtf8(core_name));
-    std::string core_assets_directory = Xenu::PathToUtf8(Xenu::PathFromUtf8(root_directory) / "core_assets" / Xenu::PathFromUtf8(core_name));
+    std::string system_directory =
+        Xenu::PathToUtf8(Xenu::PathFromUtf8(root_directory) / "system" / Xenu::PathFromUtf8(core_name));
+    std::string save_directory =
+        Xenu::PathToUtf8(Xenu::PathFromUtf8(root_directory) / "save" / Xenu::PathFromUtf8(core_name));
+    std::string core_assets_directory =
+        Xenu::PathToUtf8(Xenu::PathFromUtf8(root_directory) / "core_assets" / Xenu::PathFromUtf8(core_name));
     m_environment_handler->SetDirectories(system_directory, save_directory, core_assets_directory);
 
     if (!Xenu::IsDirectory(Xenu::PathFromUtf8(m_temp_directory)))
@@ -199,7 +206,9 @@ void Wrapper::StopContent()
     // firing audio callbacks from its internal threads long after the stop, and
     // the player must not keep voicing them.
     if (m_audio_handler)
+    {
         m_audio_handler->SetPlaying(false);
+    }
     m_microphone_handler->SetSuspended(true);
     m_camera_handler->SetSuspended(true);
     // Non-blocking: the join + teardown (SRAM flush, retro_unload_game,
@@ -211,7 +220,9 @@ void Wrapper::StopContent()
 bool Wrapper::ShutdownForExit(uint32_t budget_ms)
 {
     if (m_audio_handler)
+    {
         m_audio_handler->SilenceForTeardown();
+    }
     m_microphone_handler->SetSuspended(true);
     m_camera_handler->SetSuspended(true);
     return StopEmulationThreadBounded(budget_ms);
@@ -220,7 +231,9 @@ bool Wrapper::ShutdownForExit(uint32_t budget_ms)
 bool Wrapper::StopEmulationThreadBounded(uint32_t budget_ms)
 {
     if (!m_core)
+    {
         return true;
+    }
 
     m_stop_requested = true;
     m_running = false;
@@ -231,17 +244,20 @@ bool Wrapper::StopEmulationThreadBounded(uint32_t budget_ms)
     m_stopping = true;
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(budget_ms);
-    while (!m_thread_exited.load(std::memory_order_acquire) &&
-           std::chrono::steady_clock::now() < deadline)
+    while (!m_thread_exited.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
     {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
     if (!m_thread_exited.load(std::memory_order_acquire))
+    {
         return false;
+    }
 
     if (m_thread.joinable())
+    {
         m_thread.join();
+    }
     FinishTeardown();
     return true;
 }
@@ -249,33 +265,41 @@ bool Wrapper::StopEmulationThreadBounded(uint32_t budget_ms)
 void Wrapper::AbandonThread()
 {
     if (m_audio_handler)
+    {
         m_audio_handler->SilenceForTeardown();
+    }
     m_microphone_handler->SetSuspended(true);
     m_camera_handler->SetSuspended(true);
     // Deliberately no FinishTeardown: the handlers and the core are still in use
     // by the thread we are walking away from.
     if (m_thread.joinable())
+    {
         m_thread.detach();
+    }
 }
 
 Libretro* Wrapper::LiveLibretroNode() const
 {
     if (m_libretro_node_id == 0)
+    {
         return nullptr;
+    }
     return Object::cast_to<Libretro>(ObjectDB::get_instance(m_libretro_node_id));
 }
 
 void Wrapper::NotifyContentLoadFailed(const char* reason) const
 {
     if (Libretro* node = LiveLibretroNode())
+    {
         node->NotifyContentLoadFailed(godot::String(reason));
+    }
 }
 
 namespace
 {
 // Read on the emulation thread as the content loads, written from GDScript
 // before StartContent. Defaults to the libretro convention.
-std::atomic<bool> g_no_content_passes_null{ true };
+std::atomic<bool> g_no_content_passes_null{true};
 }
 
 void Wrapper::SetNoContentPassesNull(bool passes_null)
@@ -294,7 +318,7 @@ namespace
 // (the name) or whenever a core asks (the language).
 std::mutex g_username_mutex;
 std::string g_username = "Player";
-std::atomic<unsigned> g_language{ RETRO_LANGUAGE_ENGLISH };
+std::atomic<unsigned> g_language{RETRO_LANGUAGE_ENGLISH};
 }
 
 void Wrapper::SetUsername(const std::string& username)
@@ -311,8 +335,7 @@ std::string Wrapper::GetUsername()
 
 void Wrapper::SetLanguage(unsigned language)
 {
-    g_language.store(language < RETRO_LANGUAGE_LAST ? language : RETRO_LANGUAGE_ENGLISH,
-                     std::memory_order_relaxed);
+    g_language.store(language < RETRO_LANGUAGE_LAST ? language : RETRO_LANGUAGE_ENGLISH, std::memory_order_relaxed);
 }
 
 unsigned Wrapper::GetLanguage()
@@ -338,12 +361,16 @@ VideoGeometry Wrapper::GetVideoGeometry() const
 bool Wrapper::SetGeometry(const retro_game_geometry* geometry)
 {
     if (!geometry)
+    {
         return true;
+    }
     if (geometry->base_width != m_system_av_info.geometry.base_width ||
         geometry->base_height != m_system_av_info.geometry.base_height)
+    {
         Log("SET_GEOMETRY: base " + std::to_string(m_system_av_info.geometry.base_width) + "x" +
-            std::to_string(m_system_av_info.geometry.base_height) + " -> " +
-            std::to_string(geometry->base_width) + "x" + std::to_string(geometry->base_height));
+            std::to_string(m_system_av_info.geometry.base_height) + " -> " + std::to_string(geometry->base_width) +
+            "x" + std::to_string(geometry->base_height));
+    }
     m_system_av_info.geometry.base_width = geometry->base_width;
     m_system_av_info.geometry.base_height = geometry->base_height;
     m_system_av_info.geometry.aspect_ratio = geometry->aspect_ratio;
@@ -381,15 +408,16 @@ void Wrapper::NoteControllerScreensOffered()
 // One key per screen: the location in the top 16 bits, then the port, then the index.
 static uint64_t DeviceScreenKey(unsigned location, unsigned port, unsigned index)
 {
-    return (static_cast<uint64_t>(location & 0xffffu) << 48)
-        | (static_cast<uint64_t>(port & 0xffffu) << 32) | index;
+    return (static_cast<uint64_t>(location & 0xffffu) << 48) | (static_cast<uint64_t>(port & 0xffffu) << 32) | index;
 }
 
 bool Wrapper::StoreDeviceScreen(unsigned location, unsigned port, unsigned index, const uint32_t* pixels,
                                 unsigned width, unsigned height)
 {
     if (!pixels || width == 0 || height == 0 || width > 4096 || height > 4096)
+    {
         return false;
+    }
     const uint64_t key = DeviceScreenKey(location, port, index);
     std::lock_guard<std::mutex> lock(m_controller_screen_mutex);
     ControllerScreen& screen = m_controller_screens[key];
@@ -408,9 +436,11 @@ Ref<ImageTexture> Wrapper::GetControllerScreenTexture(int port, int index)
 Ref<ImageTexture> Wrapper::GetDeviceScreenTexture(int location, int port, int index)
 {
     if (location < 0 || port < 0 || index < 0)
+    {
         return Ref<ImageTexture>();
-    const uint64_t key = DeviceScreenKey(static_cast<unsigned>(location), static_cast<unsigned>(port),
-        static_cast<unsigned>(index));
+    }
+    const uint64_t key =
+        DeviceScreenKey(static_cast<unsigned>(location), static_cast<unsigned>(port), static_cast<unsigned>(index));
 
     PackedByteArray bytes;
     unsigned width = 0;
@@ -420,10 +450,14 @@ Ref<ImageTexture> Wrapper::GetDeviceScreenTexture(int location, int port, int in
         std::lock_guard<std::mutex> lock(m_controller_screen_mutex);
         auto it = m_controller_screens.find(key);
         if (it == m_controller_screens.end() || it->second.pixels.empty())
+        {
             return Ref<ImageTexture>();
+        }
         ControllerScreen& screen = it->second;
         if (screen.texture.is_valid() && screen.stamp == screen.seen)
+        {
             return screen.texture;
+        }
         width = screen.width;
         height = screen.height;
         stamp = screen.stamp;
@@ -438,19 +472,25 @@ Ref<ImageTexture> Wrapper::GetDeviceScreenTexture(int location, int port, int in
         }
     }
 
-    Ref<Image> image = Image::create_from_data(
-        static_cast<int32_t>(width), static_cast<int32_t>(height), false, Image::FORMAT_RGBA8, bytes);
+    Ref<Image> image = Image::create_from_data(static_cast<int32_t>(width), static_cast<int32_t>(height), false,
+                                               Image::FORMAT_RGBA8, bytes);
     if (image.is_null())
+    {
         return Ref<ImageTexture>();
+    }
 
     std::lock_guard<std::mutex> lock(m_controller_screen_mutex);
     ControllerScreen& screen = m_controller_screens[key];
     // update() keeps a texture's size, so a resized screen gets a new one.
-    if (screen.texture.is_valid() && screen.texture->get_width() == static_cast<int32_t>(width)
-            && screen.texture->get_height() == static_cast<int32_t>(height))
+    if (screen.texture.is_valid() && screen.texture->get_width() == static_cast<int32_t>(width) &&
+        screen.texture->get_height() == static_cast<int32_t>(height))
+    {
         screen.texture->update(image);
+    }
     else
+    {
         screen.texture = ImageTexture::create_from_image(image);
+    }
     screen.seen = stamp;
     return screen.texture;
 }
@@ -458,7 +498,9 @@ Ref<ImageTexture> Wrapper::GetDeviceScreenTexture(int location, int port, int in
 void Wrapper::SetAudioPlaying(bool playing)
 {
     if (m_audio_handler)
+    {
         m_audio_handler->SetPlaying(playing);
+    }
 }
 
 uint32_t Wrapper::GetAudioBufferOccupancy() const
@@ -475,32 +517,31 @@ Dictionary Wrapper::GetPacingStats()
 {
     Dictionary stats;
     stats["run_ms"] = static_cast<double>(m_run_ns.load(std::memory_order_relaxed)) / 1.0e6;
-    stats["run_worst_ms"] =
-        static_cast<double>(m_run_worst_ns.exchange(0, std::memory_order_relaxed)) / 1.0e6;
-    stats["brake_sleep_ms"] =
-        static_cast<double>(m_brake_sleep_ns.load(std::memory_order_relaxed)) / 1.0e6;
-    stats["audio_frames"] =
-        static_cast<int64_t>(m_audio_handler ? m_audio_handler->FramesProduced() : 0);
+    stats["run_worst_ms"] = static_cast<double>(m_run_worst_ns.exchange(0, std::memory_order_relaxed)) / 1.0e6;
+    stats["brake_sleep_ms"] = static_cast<double>(m_brake_sleep_ns.load(std::memory_order_relaxed)) / 1.0e6;
+    stats["audio_frames"] = static_cast<int64_t>(m_audio_handler ? m_audio_handler->FramesProduced() : 0);
     return stats;
 }
 
 bool Wrapper::AcceptsEmuCommands() const
 {
-    return m_core && (m_running.load(std::memory_order_acquire) ||
-                      m_starting.load(std::memory_order_acquire));
+    return m_core && (m_running.load(std::memory_order_acquire) || m_starting.load(std::memory_order_acquire));
 }
 
 void Wrapper::AnswerNoSaveState()
 {
     if (Libretro* node = LiveLibretroNode())
-        node->call_deferred("emit_signal", "savestate_ready",
-            godot::PackedByteArray(), static_cast<int64_t>(-1));
+    {
+        node->call_deferred("emit_signal", "savestate_ready", godot::PackedByteArray(), static_cast<int64_t>(-1));
+    }
 }
 
 void Wrapper::AnswerNoLoadState()
 {
     if (Libretro* node = LiveLibretroNode())
+    {
         node->call_deferred("emit_signal", "savestate_loaded", false);
+    }
 }
 
 void Wrapper::RequestSaveState(int context)
@@ -525,8 +566,7 @@ void Wrapper::RequestLoadState(const godot::PackedByteArray& data, int64_t frame
 
 void Wrapper::EmitSignalOnMainThread(const godot::StringName& signal_name, const godot::Array& args)
 {
-    m_main_thread_commands_queue.enqueue(
-        std::make_unique<ThreadCommandEmitSignal>(this, signal_name, args));
+    m_main_thread_commands_queue.enqueue(std::make_unique<ThreadCommandEmitSignal>(this, signal_name, args));
 }
 
 /// Emulation thread, once the core has been loaded and has declared its
@@ -541,7 +581,9 @@ void Wrapper::ApplyPendingCoreOptions()
         pending.swap(m_pending_core_options);
     }
     if (!m_options_handler)
+    {
         return;
+    }
     for (const auto& option : pending)
     {
         m_options_handler->SetVariable(option.first, option.second);
@@ -552,7 +594,9 @@ void Wrapper::ApplyPendingCoreOptions()
 void Wrapper::PublishCoreIdentity()
 {
     if (!m_core)
+    {
         return;
+    }
     std::lock_guard<std::mutex> lock(m_core_identity_mutex);
     m_core_library_name = m_core->GetLibraryName();
     m_core_library_version = m_core->GetLibraryVersion();
@@ -563,7 +607,9 @@ void Wrapper::PublishCoreIdentity()
 void Wrapper::PublishCoreSerializeSize()
 {
     if (m_core_serialize_size_published || !m_core || !m_core->retro_serialize_size)
+    {
         return;
+    }
     m_core_serialize_size_published = true;
     const int64_t serialize_size = static_cast<int64_t>(m_core->retro_serialize_size());
     std::lock_guard<std::mutex> lock(m_core_identity_mutex);
@@ -583,7 +629,9 @@ void Wrapper::ClearCoreDebug()
 void Wrapper::RefreshCoreDebug()
 {
     if (!m_core)
+    {
         return;
+    }
     CoreDebugInfo d;
     d.ready = true;
     if (m_video_handler)
@@ -615,10 +663,14 @@ void Wrapper::RefreshCoreDebug()
         d.disk_kind = m_environment_handler->GetDiskControlKind();
         m_environment_handler->GetDiskImages(d.disk_count, d.disk_index);
         for (const auto& s : m_environment_handler->GetSubsystems())
+        {
             d.subsystems.push_back(s.desc.empty() ? s.ident : s.desc);
+        }
     }
     if (m_options_handler)
+    {
         d.options_api = m_options_handler->GetOptionsApi();
+    }
     d.supports_achievements = m_supports_achievements;
     d.memory_descriptors = m_memory_descriptors.size();
     if (m_core->retro_get_memory_size)
@@ -644,10 +696,11 @@ void Wrapper::RefreshCoreDebug()
     const uint64_t run_ns = m_run_ns.load(std::memory_order_relaxed);
     const int64_t frames = m_frame_counter.load(std::memory_order_relaxed);
     if (frames > m_core_debug_frames && run_ns >= m_core_debug_run_ns)
-        d.run_avg_ms = static_cast<double>(run_ns - m_core_debug_run_ns) / 1.0e6
-            / static_cast<double>(frames - m_core_debug_frames);
-    d.run_worst_ms = static_cast<double>(
-        m_core_debug_worst_ns.exchange(0, std::memory_order_relaxed)) / 1.0e6;
+    {
+        d.run_avg_ms = static_cast<double>(run_ns - m_core_debug_run_ns) / 1.0e6 /
+                       static_cast<double>(frames - m_core_debug_frames);
+    }
+    d.run_worst_ms = static_cast<double>(m_core_debug_worst_ns.exchange(0, std::memory_order_relaxed)) / 1.0e6;
     m_core_debug_run_ns = run_ns;
     m_core_debug_frames = frames;
     m_core_debug_at = std::chrono::steady_clock::now();
@@ -668,7 +721,9 @@ godot::Dictionary Wrapper::GetCoreDebugInfo() const
     std::lock_guard<std::mutex> lock(m_core_debug_mutex);
     const CoreDebugInfo& d = m_core_debug;
     if (!d.ready)
+    {
         return out;
+    }
     out["pixel_format"] = d.pixel_format;
     out["hw_context"] = d.hw_context;
     out["hw_version_major"] = static_cast<int64_t>(d.hw_major);
@@ -694,13 +749,17 @@ godot::Dictionary Wrapper::GetCoreDebugInfo() const
     out["disk_index"] = static_cast<int64_t>(d.disk_index);
     godot::PackedStringArray subsystems;
     for (const auto& s : d.subsystems)
+    {
         subsystems.push_back(godot::String::utf8(s.c_str()));
+    }
     out["subsystems"] = subsystems;
     out["input_descriptors"] = static_cast<int64_t>(d.input_descriptors);
     out["controller_info_ports"] = static_cast<int64_t>(d.controller_info_ports);
     godot::Dictionary ports;
     for (const auto& [port, device] : d.port_devices)
+    {
         ports[static_cast<int64_t>(port)] = static_cast<int64_t>(device);
+    }
     out["port_devices"] = ports;
     out["audio_status_callback"] = d.audio_status_callback;
     out["min_audio_latency_ms"] = static_cast<int64_t>(d.min_audio_latency_ms);
@@ -727,7 +786,9 @@ godot::Dictionary Wrapper::GetCoreIdentity() const
     godot::Dictionary out;
     std::lock_guard<std::mutex> lock(m_core_identity_mutex);
     if (!m_core_identity_ready)
+    {
         return out;
+    }
     out["library_name"] = godot::String::utf8(m_core_library_name.c_str());
     out["library_version"] = godot::String::utf8(m_core_library_version.c_str());
     out["api_version"] = static_cast<int64_t>(m_core_api_version);
@@ -739,8 +800,7 @@ void Wrapper::SetCoreOption(const std::string& key, const std::string& value)
 {
     Log("SetCoreOption: key=" + key + " value=" + value);
 
-    if (!m_options_handler || !m_running.load(std::memory_order_acquire)
-        || m_stopping.load(std::memory_order_acquire))
+    if (!m_options_handler || !m_running.load(std::memory_order_acquire) || m_stopping.load(std::memory_order_acquire))
     {
         // Not "skipping". A caller sets options and THEN starts content, so
         // this is the ordinary path, not an error one. Hold them until the
@@ -759,14 +819,13 @@ void Wrapper::SetCoreOption(const std::string& key, const std::string& value)
         return;
     }
 
-    m_emu_thread_commands_queue.enqueue(
-        std::make_unique<EmuThreadCommandSetCoreOption>(key, value));
+    m_emu_thread_commands_queue.enqueue(std::make_unique<EmuThreadCommandSetCoreOption>(key, value));
 }
 
 bool Wrapper::SetSystemAvInfo(const retro_system_av_info* av_info)
 {
-    if (!av_info || !m_running.load(std::memory_order_acquire) ||
-        m_stopping.load(std::memory_order_acquire) || m_handling_av_info)
+    if (!av_info || !m_running.load(std::memory_order_acquire) || m_stopping.load(std::memory_order_acquire) ||
+        m_handling_av_info)
     {
         LogError("SET_SYSTEM_AV_INFO is unavailable outside a running frame");
         return false;
@@ -779,18 +838,13 @@ bool Wrapper::SetSystemAvInfo(const retro_system_av_info* av_info)
     {
         const retro_game_geometry& geometry = info.geometry;
         const retro_system_timing& timing = info.timing;
-        const unsigned max_dimension =
-            static_cast<unsigned>(std::numeric_limits<int32_t>::max());
-        return geometry.base_width > 0 && geometry.base_height > 0 &&
-            geometry.max_width >= geometry.base_width &&
-            geometry.max_height >= geometry.base_height &&
-            geometry.base_width <= max_dimension &&
-            geometry.base_height <= max_dimension &&
-            geometry.max_width <= max_dimension &&
-            geometry.max_height <= max_dimension &&
-            std::isfinite(geometry.aspect_ratio) && geometry.aspect_ratio >= 0.0f &&
-            std::isfinite(timing.fps) && timing.fps > 0.0 &&
-            std::isfinite(timing.sample_rate) && timing.sample_rate >= 0.0;
+        const unsigned max_dimension = static_cast<unsigned>(std::numeric_limits<int32_t>::max());
+        return geometry.base_width > 0 && geometry.base_height > 0 && geometry.max_width >= geometry.base_width &&
+               geometry.max_height >= geometry.base_height && geometry.base_width <= max_dimension &&
+               geometry.base_height <= max_dimension && geometry.max_width <= max_dimension &&
+               geometry.max_height <= max_dimension && std::isfinite(geometry.aspect_ratio) &&
+               geometry.aspect_ratio >= 0.0f && std::isfinite(timing.fps) && timing.fps > 0.0 &&
+               std::isfinite(timing.sample_rate) && timing.sample_rate >= 0.0;
     };
     if (!valid_av_info(requested))
     {
@@ -804,9 +858,8 @@ bool Wrapper::SetSystemAvInfo(const retro_system_av_info* av_info)
     const retro_system_av_info previous = m_system_av_info;
     const auto hw_max_dimensions_changed = [&](const retro_system_av_info& info)
     {
-        return m_video_handler->UsesHardwareRendering() &&
-            (info.geometry.max_width != previous.geometry.max_width ||
-             info.geometry.max_height != previous.geometry.max_height);
+        return m_video_handler->UsesHardwareRendering() && (info.geometry.max_width != previous.geometry.max_width ||
+                                                            info.geometry.max_height != previous.geometry.max_height);
     };
     if (hw_max_dimensions_changed(requested))
     {
@@ -822,9 +875,8 @@ bool Wrapper::SetSystemAvInfo(const retro_system_av_info* av_info)
     {
         m_system_av_info = previous;
         if (video_reinitialized && !m_stop_requested.load() &&
-            !m_video_handler->ReinitHwRenderContext(
-                static_cast<int32_t>(previous.geometry.base_width),
-                static_cast<int32_t>(previous.geometry.base_height)))
+            !m_video_handler->ReinitHwRenderContext(static_cast<int32_t>(previous.geometry.base_width),
+                                                    static_cast<int32_t>(previous.geometry.base_height)))
         {
             LogError("Failed to restore the previous hardware render context");
             StopEmulationThread(false);
@@ -842,9 +894,8 @@ bool Wrapper::SetSystemAvInfo(const retro_system_av_info* av_info)
         requested.geometry.base_height != previous.geometry.base_height)
     {
         video_reinitialized = true;
-        if (!m_video_handler->ReinitHwRenderContext(
-                static_cast<int32_t>(requested.geometry.base_width),
-                static_cast<int32_t>(requested.geometry.base_height)))
+        if (!m_video_handler->ReinitHwRenderContext(static_cast<int32_t>(requested.geometry.base_width),
+                                                    static_cast<int32_t>(requested.geometry.base_height)))
         {
             restore_video();
             return false;
@@ -868,14 +919,11 @@ bool Wrapper::SetSystemAvInfo(const retro_system_av_info* av_info)
         // dimensions it actually settled on. Reject an unstable second change.
         const unsigned reset_width = m_system_av_info.geometry.base_width;
         const unsigned reset_height = m_system_av_info.geometry.base_height;
-        if (reset_width != requested.geometry.base_width ||
-            reset_height != requested.geometry.base_height)
+        if (reset_width != requested.geometry.base_width || reset_height != requested.geometry.base_height)
         {
-            if (!m_video_handler->ReinitHwRenderContext(
-                    static_cast<int32_t>(reset_width),
-                    static_cast<int32_t>(reset_height)) ||
-                !valid_av_info(m_system_av_info) ||
-                hw_max_dimensions_changed(m_system_av_info) ||
+            if (!m_video_handler->ReinitHwRenderContext(static_cast<int32_t>(reset_width),
+                                                        static_cast<int32_t>(reset_height)) ||
+                !valid_av_info(m_system_av_info) || hw_max_dimensions_changed(m_system_av_info) ||
                 m_system_av_info.geometry.base_width != reset_width ||
                 m_system_av_info.geometry.base_height != reset_height)
             {
@@ -898,10 +946,9 @@ bool Wrapper::SetSystemAvInfo(const retro_system_av_info* av_info)
         m_mutex_done = false;
         m_audio_reinit_success = false;
         m_audio_reinit_restore_failed = false;
-        m_main_thread_commands_queue.enqueue(std::make_unique<ThreadCommandReinitAudio>(
-            this, m_system_av_info.timing.sample_rate));
-        m_condition_variable.wait(lock, [&]
-            { return m_mutex_done || m_stop_requested.load(); });
+        m_main_thread_commands_queue.enqueue(
+            std::make_unique<ThreadCommandReinitAudio>(this, m_system_av_info.timing.sample_rate));
+        m_condition_variable.wait(lock, [&] { return m_mutex_done || m_stop_requested.load(); });
 
         if (!m_mutex_done || !m_audio_reinit_success || m_stop_requested.load())
         {
@@ -924,15 +971,15 @@ bool Wrapper::SetSystemAvInfo(const retro_system_av_info* av_info)
     m_declared_fps.store(applied_timing.fps, std::memory_order_relaxed);
     m_declared_sample_rate.store(applied_timing.sample_rate, std::memory_order_relaxed);
     if (applied_timing.fps != previous.timing.fps)
+    {
         m_timing_revision.fetch_add(1, std::memory_order_release);
+    }
 
     Log("System AV Info: " + std::to_string(applied_geometry.base_width) + "x" +
-        std::to_string(applied_geometry.base_height) + " @ " +
-        std::to_string(applied_geometry.max_width) + "x" +
-        std::to_string(applied_geometry.max_height) + " (aspect ratio: " +
-        std::to_string(applied_geometry.aspect_ratio) + ") FPS: " +
-        std::to_string(applied_timing.fps) + " Sample Rate: " +
-        std::to_string(applied_timing.sample_rate));
+        std::to_string(applied_geometry.base_height) + " @ " + std::to_string(applied_geometry.max_width) + "x" +
+        std::to_string(applied_geometry.max_height) +
+        " (aspect ratio: " + std::to_string(applied_geometry.aspect_ratio) +
+        ") FPS: " + std::to_string(applied_timing.fps) + " Sample Rate: " + std::to_string(applied_timing.sample_rate));
     return true;
 }
 
@@ -940,7 +987,9 @@ void Wrapper::_process(double delta)
 {
     // Godot's frame count for the shared frame ring, and freeing what it retired.
     if (m_video_handler)
+    {
         m_video_handler->MainTick();
+    }
 
     // Deferred stop: once the emulation thread has fully exited on its own,
     // the join is instant, so finish the teardown here without ever blocking.
@@ -952,19 +1001,25 @@ void Wrapper::_process(double delta)
         // queue grows a full frame's pixels per callback until OOM.
         std::unique_ptr<ThreadCommand> stale;
         while (m_main_thread_commands_queue.try_dequeue(stale))
+        {
             stale.reset();
+        }
 
         if (m_thread_exited.load(std::memory_order_acquire))
         {
             if (m_thread.joinable())
+            {
                 m_thread.join();
+            }
             FinishTeardown();
         }
         return;
     }
 
     if (!m_running)
+    {
         return;
+    }
 
     // Drain to empty, but collapse each run of frame uploads to its last. The
     // emulation thread produces at the core's frame rate whatever the main
@@ -982,7 +1037,9 @@ void Wrapper::_process(double delta)
             // nobody ever saw, which is the one number that separates "the core is
             // slow" from "the room is too busy to show what the core produced".
             if (newest_upload)
+            {
                 m_dropped_frames.fetch_add(1, std::memory_order_relaxed);
+            }
             newest_upload = std::move(command);
             continue;
         }
@@ -994,7 +1051,9 @@ void Wrapper::_process(double delta)
         command->Execute();
     }
     if (newest_upload)
+    {
         newest_upload->Execute();
+    }
 
     PollDesktopInput();
 }
@@ -1005,15 +1064,18 @@ Wrapper::~Wrapper()
     StopEmulationThread(true);
 }
 
-void Wrapper::CreateTexture(Image::Format image_format, PackedByteArray pixel_data, int32_t width, int32_t height, bool flip_y)
+void Wrapper::CreateTexture(Image::Format image_format, PackedByteArray pixel_data, int32_t width, int32_t height,
+                            bool flip_y)
 {
     m_video_handler->SetImageFormat(image_format);
-    m_main_thread_commands_queue.enqueue(std::make_unique<ThreadCommandCreateTexture>(this, image_format, pixel_data, width, height, flip_y));
+    m_main_thread_commands_queue.enqueue(
+        std::make_unique<ThreadCommandCreateTexture>(this, image_format, pixel_data, width, height, flip_y));
 }
 
 void Wrapper::UpdateTexture(PackedByteArray pixel_data, int32_t width, int32_t height, bool flip_y)
 {
-    m_main_thread_commands_queue.enqueue(std::make_unique<ThreadCommandUpdateTexture>(this, pixel_data, width, height, flip_y));
+    m_main_thread_commands_queue.enqueue(
+        std::make_unique<ThreadCommandUpdateTexture>(this, pixel_data, width, height, flip_y));
 }
 
 void Wrapper::RunOnMainThread(std::function<void()> fn)
@@ -1031,7 +1093,9 @@ bool Wrapper::Shutdown()
     // asks to quit (the PC, once Windows is shut down or the game ends) listens for this. Deferred, so it
     // arrives on the main thread; it carries nothing the teardown could race with.
     if (Libretro* node = LiveLibretroNode())
+    {
         node->NotifyCoreShutdown();
+    }
     StopEmulationThread(false);
     return true;
 }
@@ -1045,8 +1109,12 @@ void Wrapper::LedInterfaceSetLedState(int32_t led, int32_t state)
     // never from a global -- two Satellaviews in one room are two instances.
     Wrapper* w = GetCurrentThreadWrapper();
     if (w == nullptr)
+    {
         return;
+    }
     if (Libretro* node = w->LiveLibretroNode())
+    {
         node->NotifyLedState(led, state != 0);
+    }
 }
 }

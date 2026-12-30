@@ -21,7 +21,7 @@ struct OptionValue
     // vector<OptionValue>::emplace_back(...) fails to compile on macOS unless
     // a real constructor exists. Brace init keeps working either way.
     OptionValue() = default;
-    OptionValue(const std::string &v, const std::string &l) : value(v), label(l) {}
+    OptionValue(const std::string& v, const std::string& l) : value(v), label(l) {}
     std::string value;
     std::string label;
 };
@@ -39,7 +39,7 @@ struct OptionDefinition
 
 class OptionsHandler
 {
-public:
+  public:
     bool GetCoreOptionsVersion(uint32_t* version);
     bool GetVariable(retro_variable* variable);
     bool GetVariableUpdate(bool* variable_update);
@@ -63,7 +63,7 @@ public:
     /// base), -1 none yet. Emulation thread only; read by the debug snapshot.
     int GetOptionsApi() const { return m_options_api; }
 
-private:
+  private:
     static const uint32_t SUPPORTED_CORE_OPTIONS_VERSION = 2;
 
     std::unordered_map<std::string, OptionCategory> m_categories = {};

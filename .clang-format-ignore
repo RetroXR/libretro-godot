@@ -1,0 +1,7 @@
+# RetroArch's own file, kept as it is there.
+src/link/*
+# Copies held the same as the emulator cores' own, or as a RetroArch pull request.
+src/*Interface.hpp
+src/JoypadIdCount.hpp
+src/N64SaveRegions.hpp
+src/SensorIndex.hpp

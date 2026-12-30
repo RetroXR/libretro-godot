@@ -16,10 +16,8 @@ void ThreadCommandReinitAudio::Execute()
     if (m_wrapper->m_audio_handler)
     {
         const bool was_ready = m_wrapper->m_audio_handler->IsReady();
-        m_wrapper->m_audio_reinit_success =
-            m_wrapper->m_audio_handler->ReinitSampleRate(m_new_sample_rate);
-        m_wrapper->m_audio_reinit_restore_failed =
-            was_ready && !m_wrapper->m_audio_handler->IsReady();
+        m_wrapper->m_audio_reinit_success = m_wrapper->m_audio_handler->ReinitSampleRate(m_new_sample_rate);
+        m_wrapper->m_audio_reinit_restore_failed = was_ready && !m_wrapper->m_audio_handler->IsReady();
     }
 
     m_wrapper->m_mutex_done = true;

@@ -55,15 +55,18 @@ void InputHandler::PollCallback()
     // until retro_input_poll and then holds still for every read of that frame.
     auto instance = Wrapper::GetCurrentThreadWrapper();
     if (instance && instance->m_input_handler)
+    {
         instance->m_input_handler->LatchMouseDeltas(instance->GetFrameCount());
+    }
 }
-
 
 void InputHandler::LatchMouseDeltas(int64_t frame)
 {
     std::lock_guard<std::recursive_mutex> lock(m_state_mutex);
     if (frame == m_mouse_latch_frame)
+    {
         return;
+    }
     m_mouse_latch_frame = frame;
     for (auto& [port, dx] : m_mouse_x)
     {
@@ -128,7 +131,8 @@ int16_t InputHandler::StateCallback(uint32_t port, uint32_t device, uint32_t ind
         // polled. Silence is the correct answer, and zero is the correct value.
         return 0;
     default:
-        LogErrorOnce("Unhandled input device: " + std::to_string(device) + " for port: " + std::to_string(port) + " and id: " + std::to_string(id));
+        LogErrorOnce("Unhandled input device: " + std::to_string(device) + " for port: " + std::to_string(port) +
+                     " and id: " + std::to_string(id));
         break;
     }
 
@@ -142,7 +146,9 @@ bool InputHandler::RumbleInterfaceSetRumbleState(uint32_t port, retro_rumble_eff
     // don't flood the main thread with redundant signal emissions.
     auto instance = Wrapper::GetCurrentThreadWrapper();
     if (!instance || !instance->m_input_handler)
+    {
         return false;
+    }
 
     InputHandler* self = instance->m_input_handler.get();
 
@@ -174,22 +180,20 @@ bool InputHandler::RumbleInterfaceSetRumbleState(uint32_t port, retro_rumble_eff
             return false;
         }
 
-        weak   = self->m_rumble_weak.count(port)   ? self->m_rumble_weak[port]   : 0;
+        weak = self->m_rumble_weak.count(port) ? self->m_rumble_weak[port] : 0;
         strong = self->m_rumble_strong.count(port) ? self->m_rumble_strong[port] : 0;
     }
 
     Libretro* node = instance->LiveLibretroNode();
     if (!changed || node == nullptr)
+    {
         return true;
+    }
 
     // Always forward the combined state (both weak and strong) so GDScript
     // sees a single coherent view per port regardless of which effect changed.
-    node->call_deferred(
-        "emit_signal",
-        "rumble_state_changed",
-        static_cast<int>(port),
-        static_cast<float>(weak)   / 65535.0f,
-        static_cast<float>(strong) / 65535.0f);
+    node->call_deferred("emit_signal", "rumble_state_changed", static_cast<int>(port),
+                        static_cast<float>(weak) / 65535.0f, static_cast<float>(strong) / 65535.0f);
 
     return true;
 }
@@ -243,9 +247,13 @@ void InputHandler::SetMouseButtons(uint32_t port, uint32_t buttons)
     constexpr uint32_t up = 1u << RETRO_DEVICE_ID_MOUSE_WHEELUP;
     constexpr uint32_t down = 1u << RETRO_DEVICE_ID_MOUSE_WHEELDOWN;
     if (buttons & up)
+    {
         --m_mouse_wheel_pending[port];
+    }
     if (buttons & down)
+    {
         ++m_mouse_wheel_pending[port];
+    }
     m_mouse_buttons[port] = buttons & ~(up | down);
 }
 uint16_t InputHandler::GetMouseX(uint32_t port)
@@ -267,7 +275,9 @@ uint32_t InputHandler::GetMouseButtons(uint32_t port)
 void InputHandler::SetKeyState(uint32_t port, uint32_t keycode, bool down)
 {
     if (keycode >= RETROK_LAST)
+    {
         return;
+    }
     std::lock_guard<std::recursive_mutex> lock(m_state_mutex);
     m_key_state[port & 3].set(keycode, down);
 }
@@ -283,12 +293,30 @@ uint16_t InputHandler::GetKeyModifiers(uint32_t port) const
     std::lock_guard<std::recursive_mutex> lock(m_state_mutex);
     const auto& ks = m_key_state[port & 3];
     uint16_t mods = 0;
-    if (ks.test(RETROK_LSHIFT) || ks.test(RETROK_RSHIFT)) mods |= RETROKMOD_SHIFT;
-    if (ks.test(RETROK_LCTRL)  || ks.test(RETROK_RCTRL))  mods |= RETROKMOD_CTRL;
-    if (ks.test(RETROK_LALT)   || ks.test(RETROK_RALT))   mods |= RETROKMOD_ALT;
-    if (ks.test(RETROK_LSUPER) || ks.test(RETROK_RSUPER)) mods |= RETROKMOD_META;
-    if (ks.test(RETROK_CAPSLOCK)) mods |= RETROKMOD_CAPSLOCK;
-    if (ks.test(RETROK_NUMLOCK))  mods |= RETROKMOD_NUMLOCK;
+    if (ks.test(RETROK_LSHIFT) || ks.test(RETROK_RSHIFT))
+    {
+        mods |= RETROKMOD_SHIFT;
+    }
+    if (ks.test(RETROK_LCTRL) || ks.test(RETROK_RCTRL))
+    {
+        mods |= RETROKMOD_CTRL;
+    }
+    if (ks.test(RETROK_LALT) || ks.test(RETROK_RALT))
+    {
+        mods |= RETROKMOD_ALT;
+    }
+    if (ks.test(RETROK_LSUPER) || ks.test(RETROK_RSUPER))
+    {
+        mods |= RETROKMOD_META;
+    }
+    if (ks.test(RETROK_CAPSLOCK))
+    {
+        mods |= RETROKMOD_CAPSLOCK;
+    }
+    if (ks.test(RETROK_NUMLOCK))
+    {
+        mods |= RETROKMOD_NUMLOCK;
+    }
     return mods;
 }
 
@@ -344,7 +372,9 @@ void InputHandler::SetPointerPressed(uint32_t port, int16_t pressed)
 void InputHandler::SetPointerIndexState(uint32_t port, uint32_t index, int16_t x, int16_t y, bool pressed)
 {
     if (index >= MAX_POINTERS)
+    {
         return;
+    }
 
     std::lock_guard<std::recursive_mutex> lock(m_state_mutex);
     auto& p = m_pointers[port][index];
@@ -357,10 +387,14 @@ void InputHandler::ClearPointersFrom(uint32_t port, uint32_t index)
     std::lock_guard<std::recursive_mutex> lock(m_state_mutex);
     auto it = m_pointers.find(port);
     if (it == m_pointers.end())
+    {
         return;
+    }
 
     for (uint32_t i = index; i < MAX_POINTERS; ++i)
+    {
         it->second[i] = {};
+    }
 }
 int16_t InputHandler::GetPointerX(uint32_t port)
 {
@@ -382,7 +416,9 @@ int16_t InputHandler::GetPointerCount(uint32_t port)
     std::lock_guard<std::recursive_mutex> lock(m_state_mutex);
     int16_t count = 0;
     for (const auto& p : m_pointers[port])
+    {
         count += (p.pressed != 0) ? 1 : 0;
+    }
     return count;
 }
 
@@ -427,7 +463,9 @@ void InputHandler::CallKeyboardEventCallback(bool down, uint32_t keycode, uint32
         callback = m_keyboard_event;
     }
     if (callback)
+    {
         callback(down, keycode, character, keyModifiers);
+    }
 }
 
 bool InputHandler::SetInputDescriptors(const retro_input_descriptor* input_descriptors)
@@ -443,10 +481,10 @@ bool InputHandler::SetInputDescriptors(const retro_input_descriptor* input_descr
     for (int i = 0; input_descriptors[i].description; ++i)
     {
         InputHandler::RetroDevice device;
-        device.port        = input_descriptors[i].port;
-        device.device      = input_descriptors[i].device;
-        device.index       = input_descriptors[i].index;
-        device.id          = input_descriptors[i].id;
+        device.port = input_descriptors[i].port;
+        device.device = input_descriptors[i].device;
+        device.index = input_descriptors[i].index;
+        device.id = input_descriptors[i].id;
         device.description = input_descriptors[i].description;
         m_devices.emplace_back(std::move(device));
     }
@@ -460,7 +498,9 @@ bool InputHandler::SetControllerInfo(const retro_controller_info* controller_inf
     m_controllers.clear();
 
     if (!controller_info)
+    {
         return true;
+    }
 
     for (int i = 0; controller_info[i].types; ++i)
     {
@@ -468,12 +508,14 @@ bool InputHandler::SetControllerInfo(const retro_controller_info* controller_inf
         for (int j = 0; j < controller_info[i].num_types; ++j)
         {
             // Looks like some cores don't set num_types to the correct value...
-            if (!controller_info[i].types[j].desc) 
+            if (!controller_info[i].types[j].desc)
+            {
                 continue;
-            
+            }
+
             InputHandler::RetroController controller;
             controller.name = controller_info[i].types[j].desc;
-            controller.id   = controller_info[i].types[j].id;
+            controller.id = controller_info[i].types[j].id;
             controllers.emplace_back(std::move(controller));
         }
         m_controllers.emplace_back(std::move(controllers));
@@ -485,7 +527,9 @@ bool InputHandler::SetControllerInfo(const retro_controller_info* controller_inf
 bool InputHandler::GetRumbleInterface(retro_rumble_interface* rumble_interface)
 {
     if (!rumble_interface)
+    {
         return true;
+    }
 
     rumble_interface->set_rumble_state = RumbleInterfaceSetRumbleState;
     return true;
@@ -496,7 +540,9 @@ bool InputHandler::GetRumbleInterface(retro_rumble_interface* rumble_interface)
 bool InputHandler::GetSensorInterface(retro_sensor_interface* sensor_interface)
 {
     if (!sensor_interface)
+    {
         return true;
+    }
 
     sensor_interface->set_sensor_state = SensorSetStateCallback;
     sensor_interface->get_sensor_input = SensorGetInputCallback;
@@ -506,7 +552,9 @@ bool InputHandler::GetSensorInterface(retro_sensor_interface* sensor_interface)
 void InputHandler::SetSensorAccel(uint32_t port, float x, float y, float z, uint32_t index)
 {
     if (index >= MAX_SENSOR_INDEX)
+    {
         return;
+    }
 
     std::lock_guard<std::recursive_mutex> lock(m_state_mutex);
     SensorState& state = m_sensors[port][index];
@@ -519,7 +567,9 @@ void InputHandler::SetSensorAccel(uint32_t port, float x, float y, float z, uint
 void InputHandler::SetSensorGyro(uint32_t port, float x, float y, float z, uint32_t index)
 {
     if (index >= MAX_SENSOR_INDEX)
+    {
         return;
+    }
 
     std::lock_guard<std::recursive_mutex> lock(m_state_mutex);
     SensorState& state = m_sensors[port][index];
@@ -573,7 +623,9 @@ bool InputHandler::SensorSetStateCallback(unsigned port, retro_sensor_action act
 {
     auto instance = Wrapper::GetCurrentThreadWrapper();
     if (!instance || !instance->m_input_handler)
+    {
         return false;
+    }
 
     // Saying no to a sub-device this build does not carry IS the compatibility
     // contract, not an error path: it is what a core probing for one is meant
@@ -581,7 +633,9 @@ bool InputHandler::SensorSetStateCallback(unsigned port, retro_sensor_action act
     unsigned index = 0;
     unsigned base = 0;
     if (!RetroSensorSplit(static_cast<unsigned>(action), MAX_SENSOR_INDEX, index, base))
+    {
         return false;
+    }
 
     InputHandler& handler = *instance->m_input_handler;
     std::lock_guard<std::recursive_mutex> lock(handler.m_state_mutex);
@@ -590,16 +644,16 @@ bool InputHandler::SensorSetStateCallback(unsigned port, retro_sensor_action act
     {
     case RETRO_SENSOR_ACCELEROMETER_ENABLE:
         state.accel_enabled = true;
-        Log("Sensor: accelerometer enabled on port " + std::to_string(port) + " sub-device " +
-            std::to_string(index) + " rate=" + std::to_string(rate));
+        Log("Sensor: accelerometer enabled on port " + std::to_string(port) + " sub-device " + std::to_string(index) +
+            " rate=" + std::to_string(rate));
         return true;
     case RETRO_SENSOR_ACCELEROMETER_DISABLE:
         state.accel_enabled = false;
         return true;
     case RETRO_SENSOR_GYROSCOPE_ENABLE:
         state.gyro_enabled = true;
-        Log("Sensor: gyroscope enabled on port " + std::to_string(port) + " sub-device " +
-            std::to_string(index) + " rate=" + std::to_string(rate));
+        Log("Sensor: gyroscope enabled on port " + std::to_string(port) + " sub-device " + std::to_string(index) +
+            " rate=" + std::to_string(rate));
         return true;
     case RETRO_SENSOR_GYROSCOPE_DISABLE:
         state.gyro_enabled = false;
@@ -614,14 +668,18 @@ float InputHandler::SensorGetInputCallback(unsigned port, unsigned id)
 {
     auto instance = Wrapper::GetCurrentThreadWrapper();
     if (!instance || !instance->m_input_handler)
+    {
         return 0.0f;
+    }
 
     // Same contract as the enable call: a sub-device this build does not carry
     // reads as zero, which is what the header documents for an invalid argument.
     unsigned index = 0;
     unsigned base = 0;
     if (!RetroSensorSplit(id, MAX_SENSOR_INDEX, index, base))
+    {
         return 0.0f;
+    }
 
     auto& handler = *instance->m_input_handler;
     std::lock_guard<std::recursive_mutex> lock(handler.m_state_mutex);
@@ -631,27 +689,32 @@ float InputHandler::SensorGetInputCallback(unsigned port, unsigned id)
     const SensorState state = it != handler.m_sensors.end() ? it->second[index] : SensorState{};
     switch (base)
     {
-    case RETRO_SENSOR_ACCELEROMETER_X: return state.accel_x;
-    case RETRO_SENSOR_ACCELEROMETER_Y: return state.accel_y;
-    case RETRO_SENSOR_ACCELEROMETER_Z: return state.accel_z;
-    case RETRO_SENSOR_GYROSCOPE_X:     return state.gyro_x;
-    case RETRO_SENSOR_GYROSCOPE_Y:     return state.gyro_y;
-    case RETRO_SENSOR_GYROSCOPE_Z:     return state.gyro_z;
-    default:                           return 0.0f;
+    case RETRO_SENSOR_ACCELEROMETER_X:
+        return state.accel_x;
+    case RETRO_SENSOR_ACCELEROMETER_Y:
+        return state.accel_y;
+    case RETRO_SENSOR_ACCELEROMETER_Z:
+        return state.accel_z;
+    case RETRO_SENSOR_GYROSCOPE_X:
+        return state.gyro_x;
+    case RETRO_SENSOR_GYROSCOPE_Y:
+        return state.gyro_y;
+    case RETRO_SENSOR_GYROSCOPE_Z:
+        return state.gyro_z;
+    default:
+        return 0.0f;
     }
 }
 
 bool InputHandler::GetInputDeviceCapabilities(uint32_t* capabilities)
 {
     if (!capabilities)
+    {
         return true;
+    }
 
-    *capabilities = (1 << RETRO_DEVICE_JOYPAD)
-                  | (1 << RETRO_DEVICE_MOUSE)
-                  | (1 << RETRO_DEVICE_KEYBOARD)
-                  | (1 << RETRO_DEVICE_LIGHTGUN)
-                  | (1 << RETRO_DEVICE_ANALOG)
-                  | (1 << RETRO_DEVICE_POINTER);
+    *capabilities = (1 << RETRO_DEVICE_JOYPAD) | (1 << RETRO_DEVICE_MOUSE) | (1 << RETRO_DEVICE_KEYBOARD) |
+                    (1 << RETRO_DEVICE_LIGHTGUN) | (1 << RETRO_DEVICE_ANALOG) | (1 << RETRO_DEVICE_POINTER);
     return true;
 }
 
@@ -659,14 +722,18 @@ bool InputHandler::GetInputBitmasks(bool* available)
 {
     // data should be ignored but just in case a core misuses this environment
     if (available)
+    {
         *available = true;
+    }
     return true;
 }
 
 bool InputHandler::SetKeyboardEventCallback(const retro_keyboard_callback* keyboard_callback)
 {
     if (!keyboard_callback)
+    {
         return false;
+    }
 
     if (!keyboard_callback->callback)
     {
@@ -685,10 +752,14 @@ int16_t InputHandler::ProcessJoypadDevice(uint32_t port, uint32_t id)
     uint32_t buttons = m_joypad_buttons[port];
     const auto extra = m_joypad_extra.find(port);
     if (extra != m_joypad_extra.end())
+    {
         buttons |= extra->second;
+    }
     // The mask is libretro's sixteen; an id from 16 up is asked for by itself.
     if (id == RETRO_DEVICE_ID_JOYPAD_MASK)
+    {
         return static_cast<int16_t>(buttons & 0xFFFFu);
+    }
     return ButtonFromMask(buttons, id);
 }
 
@@ -699,7 +770,9 @@ int16_t InputHandler::ProcessMouseDevice(uint32_t port, uint32_t id)
     // and most do, but the latch must not depend on it. Keyed on the frame
     // number, so whichever of the two gets here first is the one that latches.
     if (auto* instance = Wrapper::GetCurrentThreadWrapper())
+    {
         LatchMouseDeltas(instance->GetFrameCount());
+    }
     switch (id)
     {
     // Returned WITHOUT clearing. Zero-on-read looks equivalent and is not: a
@@ -727,14 +800,14 @@ int16_t InputHandler::ProcessLightgunDevice(uint32_t port, uint32_t id)
     std::lock_guard<std::recursive_mutex> lock(m_state_mutex);
     switch (id)
     {
-        case RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X:
-            return m_lightgun_x[port];
-        case RETRO_DEVICE_ID_LIGHTGUN_SCREEN_Y:
-            return m_lightgun_y[port];
-        case RETRO_DEVICE_ID_LIGHTGUN_IS_OFFSCREEN:
-            return m_lightgun_is_offscreen[port];
-        default:
-            return ButtonFromMask(m_lightgun_buttons[port], id);
+    case RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X:
+        return m_lightgun_x[port];
+    case RETRO_DEVICE_ID_LIGHTGUN_SCREEN_Y:
+        return m_lightgun_y[port];
+    case RETRO_DEVICE_ID_LIGHTGUN_IS_OFFSCREEN:
+        return m_lightgun_is_offscreen[port];
+    default:
+        return ButtonFromMask(m_lightgun_buttons[port], id);
     }
 }
 
@@ -744,22 +817,26 @@ int16_t InputHandler::ProcessPointerDevice(uint32_t port, uint32_t index, uint32
     // COUNT is a property of the whole device, so it ignores the index: cores
     // read it at index 0 and would otherwise see nothing for the others.
     if (id == RETRO_DEVICE_ID_POINTER_COUNT)
+    {
         return GetPointerCount(port);
+    }
 
     if (index >= MAX_POINTERS)
+    {
         return 0;
+    }
 
     const auto& p = m_pointers[port][index];
     switch (id)
     {
-        case RETRO_DEVICE_ID_POINTER_X:
-            return p.x;
-        case RETRO_DEVICE_ID_POINTER_Y:
-            return p.y;
-        case RETRO_DEVICE_ID_POINTER_PRESSED:
-            return p.pressed;
-        default:
-            return 0;
+    case RETRO_DEVICE_ID_POINTER_X:
+        return p.x;
+    case RETRO_DEVICE_ID_POINTER_Y:
+        return p.y;
+    case RETRO_DEVICE_ID_POINTER_PRESSED:
+        return p.pressed;
+    default:
+        return 0;
     }
 }
 
@@ -768,44 +845,48 @@ int16_t InputHandler::ProcessAnalogDevice(uint32_t port, uint32_t index, uint32_
     std::lock_guard<std::recursive_mutex> lock(m_state_mutex);
     switch (index)
     {
-        case RETRO_DEVICE_INDEX_ANALOG_LEFT:
-            switch (id)
-            {
-                case RETRO_DEVICE_ID_ANALOG_X:
-                    return m_analog_left_x[port];
-                case RETRO_DEVICE_ID_ANALOG_Y:
-                    return m_analog_left_y[port];
-                default:
-                    return 0;
-            }
-        case RETRO_DEVICE_INDEX_ANALOG_RIGHT:
-            switch (id)
-            {
-                case RETRO_DEVICE_ID_ANALOG_X:
-                    return m_analog_right_x[port];
-                case RETRO_DEVICE_ID_ANALOG_Y:
-                    return m_analog_right_y[port];
-                default:
-                    return 0;
-            }
-        case RETRO_DEVICE_INDEX_ANALOG_BUTTON:
+    case RETRO_DEVICE_INDEX_ANALOG_LEFT:
+        switch (id)
         {
-            if (id >= RETRO_DEVICE_ID_JOYPAD_MASK)
-                return 0;
-            if (id == RETRO_DEVICE_ID_JOYPAD_L2 || id == RETRO_DEVICE_ID_JOYPAD_R2)
-            {
-                const auto pulled = m_analog_triggers.find(port);
-                if (pulled != m_analog_triggers.end())
-                {
-                    const int16_t value = pulled->second[id == RETRO_DEVICE_ID_JOYPAD_R2 ? 1 : 0];
-                    if (value != 0)
-                        return value;
-                }
-            }
-            return ProcessJoypadDevice(port, id) != 0 ? 0x7fff : 0;
-        }
+        case RETRO_DEVICE_ID_ANALOG_X:
+            return m_analog_left_x[port];
+        case RETRO_DEVICE_ID_ANALOG_Y:
+            return m_analog_left_y[port];
         default:
             return 0;
+        }
+    case RETRO_DEVICE_INDEX_ANALOG_RIGHT:
+        switch (id)
+        {
+        case RETRO_DEVICE_ID_ANALOG_X:
+            return m_analog_right_x[port];
+        case RETRO_DEVICE_ID_ANALOG_Y:
+            return m_analog_right_y[port];
+        default:
+            return 0;
+        }
+    case RETRO_DEVICE_INDEX_ANALOG_BUTTON:
+    {
+        if (id >= RETRO_DEVICE_ID_JOYPAD_MASK)
+        {
+            return 0;
+        }
+        if (id == RETRO_DEVICE_ID_JOYPAD_L2 || id == RETRO_DEVICE_ID_JOYPAD_R2)
+        {
+            const auto pulled = m_analog_triggers.find(port);
+            if (pulled != m_analog_triggers.end())
+            {
+                const int16_t value = pulled->second[id == RETRO_DEVICE_ID_JOYPAD_R2 ? 1 : 0];
+                if (value != 0)
+                {
+                    return value;
+                }
+            }
+        }
+        return ProcessJoypadDevice(port, id) != 0 ? 0x7fff : 0;
+    }
+    default:
+        return 0;
     }
 }
 }

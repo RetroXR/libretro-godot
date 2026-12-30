@@ -50,12 +50,9 @@ static std::string GenerateHex(const uint32_t len)
 
 #define LoadFunction(funcPtr) \
     if (!LoadFunction_(funcPtr, #funcPtr)) \
-        return false; \
+        return false;
 
-Core::Core(const std::string& path)
-: m_path(path)
-{
-}
+Core::Core(const std::string& path) : m_path(path) {}
 
 bool Core::Load(CallbackTrampolines* trampolines)
 {
@@ -69,9 +66,8 @@ bool Core::Load(CallbackTrampolines* trampolines)
     const Xenu::FileState core_state = Xenu::CheckFile(Xenu::PathFromUtf8(m_path), &why);
     if (core_state != Xenu::FileState::Present)
     {
-        LogError(core_state == Xenu::FileState::Unreadable
-                     ? "Core cannot be read (" + why + "): " + m_path
-                     : "Core not found: " + m_path);
+        LogError(core_state == Xenu::FileState::Unreadable ? "Core cannot be read (" + why + "): " + m_path
+                                                           : "Core not found: " + m_path);
         return false;
     }
 
@@ -80,7 +76,7 @@ bool Core::Load(CallbackTrampolines* trampolines)
     // behind. Both are tried on every platform because the "_android" infix is a
     // convention, not a rule (azahar ships as "azahar_libretro.so" on Android), and
     // the bare name keys core_options/<name>.opt, which must match across platforms.
-    static const char* const suffixes[] = { "_libretro_android", "_libretro" };
+    static const char* const suffixes[] = {"_libretro_android", "_libretro"};
     for (const char* suffix : suffixes)
     {
         size_t pos = name.rfind(suffix);
@@ -114,12 +110,15 @@ bool Core::Load(CallbackTrampolines* trampolines)
 
     std::error_code sweep_ec;
     // Stepped by hand: a range-for's ++ throws where increment() reports.
-    for (std::filesystem::directory_iterator it(temp_dir, sweep_ec), end; !sweep_ec && it != end; it.increment(sweep_ec))
+    for (std::filesystem::directory_iterator it(temp_dir, sweep_ec), end; !sweep_ec && it != end;
+         it.increment(sweep_ec))
     {
         const std::filesystem::directory_entry& entry = *it;
         std::error_code type_ec;
         if (!entry.is_regular_file(type_ec) || entry.path().extension() != Xenu::PathFromUtf8(extension))
+        {
             continue;
+        }
         std::error_code rm_ec;
         std::filesystem::remove(entry.path(), rm_ec);
     }
@@ -138,24 +137,24 @@ bool Core::Load(CallbackTrampolines* trampolines)
     std::error_code size_ec;
     const auto source_bytes = std::filesystem::file_size(Xenu::PathFromUtf8(m_path), size_ec);
     const auto copy_started = std::chrono::steady_clock::now();
-    if (!std::filesystem::copy_file(Xenu::PathFromUtf8(m_path), temp_path, std::filesystem::copy_options::overwrite_existing, copy_ec) || copy_ec)
+    if (!std::filesystem::copy_file(Xenu::PathFromUtf8(m_path), temp_path,
+                                    std::filesystem::copy_options::overwrite_existing, copy_ec) ||
+        copy_ec)
     {
-        LogError("Failed to copy core file: " + m_path + " to " + Xenu::PathToUtf8(temp_path) + " - " + copy_ec.message());
+        LogError("Failed to copy core file: " + m_path + " to " + Xenu::PathToUtf8(temp_path) + " - " +
+                 copy_ec.message());
         // copy_file is permitted to leave a partial destination on failure.
         std::error_code remove_ec;
         std::filesystem::remove(temp_path, remove_ec);
         return false;
     }
 
-    const double copy_ms = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - copy_started).count();
-    const double copy_mib = size_ec
-        ? 0.0 : static_cast<double>(source_bytes) / (1024.0 * 1024.0);
+    const double copy_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - copy_started).count();
+    const double copy_mib = size_ec ? 0.0 : static_cast<double>(source_bytes) / (1024.0 * 1024.0);
     char copy_report[192];
-    std::snprintf(copy_report, sizeof(copy_report),
-        "Core copy: %s %.1f MiB in %.0f ms (%.0f MiB/s)",
-        name.c_str(), copy_mib, copy_ms,
-        copy_ms > 0.0 ? copy_mib * 1000.0 / copy_ms : 0.0);
+    std::snprintf(copy_report, sizeof(copy_report), "Core copy: %s %.1f MiB in %.0f ms (%.0f MiB/s)", name.c_str(),
+                  copy_mib, copy_ms, copy_ms > 0.0 ? copy_mib * 1000.0 / copy_ms : 0.0);
     Log(std::string(copy_report));
 
     m_temporary_path = Xenu::PathToUtf8(temp_path);
@@ -164,7 +163,9 @@ bool Core::Load(CallbackTrampolines* trampolines)
     m_temporary_path = m_path;
 
     if (!LoadHandle())
+    {
         return false;
+    }
 
     // Mapped now, so the next sweep will leave it alone.
     temp_copy_lock.unlock();
@@ -210,8 +211,8 @@ bool Core::Load(CallbackTrampolines* trampolines)
         m_library_version = system_info.library_version ? system_info.library_version : "";
         m_api_version = retro_api_version();
         Log("Core need_fullpath: " + std::string(m_need_fullpath ? "true" : "false"));
-        Log("Core identity: " + m_library_name + " " + m_library_version
-            + " (libretro API " + std::to_string(m_api_version) + ")");
+        Log("Core identity: " + m_library_name + " " + m_library_version + " (libretro API " +
+            std::to_string(m_api_version) + ")");
     }
 
     retro_set_environment(trampolines->GetEnvironmentCallback());
@@ -232,10 +233,14 @@ bool Core::Load(CallbackTrampolines* trampolines)
 // it writes to (SIGSEGV in options_set_bool under __cxa_finalize).
 static bool KeepsLibraryLoaded(const std::string& name)
 {
-    static const char* const s_names[] = { "mame2010" };
+    static const char* const s_names[] = {"mame2010"};
     for (const char* n : s_names)
+    {
         if (name == n)
+        {
             return true;
+        }
+    }
     return false;
 }
 
@@ -245,9 +250,13 @@ void Core::Unload()
     if (m_handle)
     {
         if (keep_loaded)
+        {
             Log("Core left loaded (its destructors crash on unload): " + m_name);
+        }
         else
+        {
             DynLib_Close(m_handle);
+        }
         m_handle = nullptr;
     }
 
@@ -257,7 +266,9 @@ void Core::Unload()
         // sweep takes it once the process has gone.
         std::error_code remove_ec;
         if (!std::filesystem::remove(Xenu::PathFromUtf8(m_temporary_path), remove_ec) && remove_ec && !keep_loaded)
+        {
             LogError("Failed to remove temporary core file: " + m_temporary_path + " - " + remove_ec.message());
+        }
         m_temporary_path.clear();
     }
 }
@@ -306,7 +317,9 @@ bool Core::LoadHandle()
 bool Core::SetSupportsNoGame(bool* supports)
 {
     if (!supports)
+    {
         return true;
+    }
 
     m_supports_no_game = *supports;
     return true;
@@ -315,7 +328,9 @@ bool Core::SetSupportsNoGame(bool* supports)
 bool Core::GetLibretroPath(const char** path) const
 {
     if (!path)
+    {
         return false;
+    }
 
     *path = m_path.c_str();
     return true;

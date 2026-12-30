@@ -14,7 +14,10 @@ static int g_failures = 0;
 static void Check(bool ok, const char* what)
 {
     std::printf("  %s  %s\n", ok ? "PASS" : "FAIL", what);
-    if (!ok) ++g_failures;
+    if (!ok)
+    {
+        ++g_failures;
+    }
 }
 
 struct Frame
@@ -45,7 +48,9 @@ static std::vector<int16_t> Drain(MicrophoneStream& stream)
 {
     std::vector<int16_t> out(stream.Depth());
     if (!out.empty())
+    {
         stream.Read(out.data(), out.size(), true);
+    }
     return out;
 }
 
@@ -72,7 +77,9 @@ static void TestPassThrough()
     Check(s.Read(out.data(), out.size(), true) == 480, "a full read returns 480");
     bool same = true;
     for (size_t i = 0; i < out.size(); ++i)
+    {
         same = same && out[i] == static_cast<int16_t>(std::lround(frames[i].x * 32767.0f));
+    }
     Check(same, "every sample is the input scaled to int16");
 }
 
@@ -133,7 +140,9 @@ static void TestHeavyDownsampleAndUpsample()
     up.Configure(48000, Unbounded(1000000));
     const std::vector<Frame> small = Sine(160, 8000.0, 300.0);
     for (int i = 0; i < 100; ++i)
+    {
         up.PushStereo(small.data(), small.size(), 8000.0, 1.0f);
+    }
     Check(Near(up.Produced(), 96000, 7), "16000 frames become 96000 samples, within 7");
 }
 
@@ -152,7 +161,9 @@ static void TestCapDropsOldest()
     s.Read(out.data(), out.size(), true);
     bool newest = true;
     for (int i = 0; i < 100; ++i)
+    {
         newest = newest && out[i] == 151 + i;
+    }
     Check(newest, "the ring holds 151..250");
     Check(s.Dropped() == 150, "150 samples were dropped");
 }
@@ -172,7 +183,9 @@ static void TestUnderflowPadsSilence()
     Check(s.Read(out.data(), out.size(), true) == 300, "a read of 300 returns 300");
     bool ok = true;
     for (int i = 0; i < 300; ++i)
+    {
         ok = ok && out[i] == (i < 100 ? i + 1 : 0);
+    }
     Check(ok, "100 real samples, then 200 of silence");
     Check(s.Underflows() == 1, "one underflow counted");
 }
@@ -185,7 +198,8 @@ static void TestPriming()
     limits.prime = 50;
     s.Configure(1000, limits);
 
-    auto push_range = [&](int from, int to) {
+    auto push_range = [&](int from, int to)
+    {
         for (int k = from; k <= to; ++k)
         {
             const float v = static_cast<float>(k) / 32767.0f;
@@ -199,7 +213,9 @@ static void TestPriming()
     s.Read(out.data(), out.size(), true);
     bool silent = true;
     for (int16_t v : out)
+    {
         silent = silent && v == 0;
+    }
     Check(silent, "below the prime depth a read is silence");
     Check(s.Depth() == 30, "and consumes nothing");
 
@@ -207,14 +223,17 @@ static void TestPriming()
     s.Read(out.data(), out.size(), true);
     bool real = true;
     for (int i = 0; i < 10; ++i)
+    {
         real = real && out[i] == i + 1;
+    }
     Check(real, "past the prime depth the read starts at the first sample");
 }
 
 static void TestGainAndClip()
 {
     std::printf("T7 gain, clipping and non-finite input\n");
-    auto one = [](Frame f, float gain) {
+    auto one = [](Frame f, float gain)
+    {
         MicrophoneStream s;
         s.Configure(1000, Unbounded(10));
         s.PushStereo(&f, 1, 1000.0, gain);
@@ -241,7 +260,9 @@ static void TestNoDeliver()
     Check(s.Read(out.data(), out.size(), false) == 5, "returns the full count");
     bool silent = true;
     for (int16_t v : out)
+    {
         silent = silent && v == 0;
+    }
     Check(silent, "every sample is silence");
     Check(s.Depth() == 10, "the ring is untouched");
 }
@@ -340,7 +361,6 @@ int main()
     TestDegenerate();
     TestLimits();
     TestReset();
-    std::printf("\n%s (%d failure%s)\n", g_failures ? "FAILED" : "ALL PASS",
-                g_failures, g_failures == 1 ? "" : "s");
+    std::printf("\n%s (%d failure%s)\n", g_failures ? "FAILED" : "ALL PASS", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;
 }

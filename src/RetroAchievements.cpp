@@ -31,7 +31,9 @@ String AchievementBadge(const rc_client_achievement_t* achievement, int state)
 {
     char buffer[256] = {};
     if (rc_client_achievement_get_image_url(achievement, state, buffer, sizeof(buffer)) == RC_OK)
+    {
         return String::utf8(buffer);
+    }
     return String();
 }
 }
@@ -57,7 +59,9 @@ RetroAchievements::~RetroAchievements()
         }
     }
     if (s_singleton == this)
+    {
         s_singleton = nullptr;
+    }
 }
 
 void RetroAchievements::SetEnabled(bool enabled)
@@ -65,7 +69,9 @@ void RetroAchievements::SetEnabled(bool enabled)
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
 
     if (enabled == m_enabled)
+    {
         return;
+    }
     m_enabled = enabled;
 
     if (!enabled)
@@ -146,12 +152,12 @@ void RetroAchievements::LoginWithPassword(const String& username, const String& 
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     if (m_client == nullptr)
     {
-        EmitDeferred("ra_login_result", Array::make(false, username, String(), 0,
-            String("RetroAchievements is disabled")));
+        EmitDeferred("ra_login_result",
+                     Array::make(false, username, String(), 0, String("RetroAchievements is disabled")));
         return;
     }
-    rc_client_begin_login_with_password(m_client,
-        username.utf8().get_data(), password.utf8().get_data(), LoginCallback, nullptr);
+    rc_client_begin_login_with_password(m_client, username.utf8().get_data(), password.utf8().get_data(), LoginCallback,
+                                        nullptr);
 }
 
 void RetroAchievements::LoginWithToken(const String& username, const String& token)
@@ -159,19 +165,21 @@ void RetroAchievements::LoginWithToken(const String& username, const String& tok
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     if (m_client == nullptr)
     {
-        EmitDeferred("ra_login_result", Array::make(false, username, String(), 0,
-            String("RetroAchievements is disabled")));
+        EmitDeferred("ra_login_result",
+                     Array::make(false, username, String(), 0, String("RetroAchievements is disabled")));
         return;
     }
-    rc_client_begin_login_with_token(m_client,
-        username.utf8().get_data(), token.utf8().get_data(), LoginCallback, nullptr);
+    rc_client_begin_login_with_token(m_client, username.utf8().get_data(), token.utf8().get_data(), LoginCallback,
+                                     nullptr);
 }
 
 void RetroAchievements::Logout()
 {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     if (m_client)
+    {
         rc_client_logout(m_client);
+    }
     m_session_owner = nullptr;
 }
 
@@ -181,33 +189,32 @@ bool RetroAchievements::IsLoggedIn() const
     return m_client != nullptr && rc_client_get_user_info(m_client) != nullptr;
 }
 
-void RetroAchievements::LoginCallback(int result, const char* error_message,
-                                      rc_client_t* client, void* /*userdata*/)
+void RetroAchievements::LoginCallback(int result, const char* error_message, rc_client_t* client, void* /*userdata*/)
 {
     RetroAchievements* self = GetSingleton();
     if (self == nullptr)
+    {
         return;
+    }
 
     if (result != RC_OK)
     {
-        self->EmitDeferred("ra_login_result", Array::make(false, String(), String(), 0,
-            ToGodot(error_message)));
+        self->EmitDeferred("ra_login_result", Array::make(false, String(), String(), 0, ToGodot(error_message)));
         return;
     }
 
     const rc_client_user_t* user = rc_client_get_user_info(client);
     if (user == nullptr)
     {
-        self->EmitDeferred("ra_login_result", Array::make(false, String(), String(), 0,
-            String("logged in but no user info")));
+        self->EmitDeferred("ra_login_result",
+                           Array::make(false, String(), String(), 0, String("logged in but no user info")));
         return;
     }
 
     // The token is handed back so GDScript can store it and never write the
     // password to disk.
-    self->EmitDeferred("ra_login_result", Array::make(true,
-        ToGodot(user->username), ToGodot(user->token),
-        static_cast<int64_t>(user->score), String()));
+    self->EmitDeferred("ra_login_result", Array::make(true, ToGodot(user->username), ToGodot(user->token),
+                                                      static_cast<int64_t>(user->score), String()));
 }
 
 void RetroAchievements::HttpResponse(int request_id, int http_status, const String& body)
@@ -217,7 +224,9 @@ void RetroAchievements::HttpResponse(int request_id, int http_status, const Stri
         std::lock_guard<std::recursive_mutex> lock(m_mutex);
         auto it = m_pending.find(request_id);
         if (it == m_pending.end())
+        {
             return;
+        }
         pending = it->second;
         m_pending.erase(it);
     }
@@ -233,38 +242,39 @@ void RetroAchievements::HttpResponse(int request_id, int http_status, const Stri
 
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     if (pending.callback)
+    {
         pending.callback(&response, pending.callback_data);
+    }
 }
 
-void RetroAchievements::ServerCall(const rc_api_request_t* request,
-                                   rc_client_server_callback_t callback,
+void RetroAchievements::ServerCall(const rc_api_request_t* request, rc_client_server_callback_t callback,
                                    void* callback_data, rc_client_t* /*client*/)
 {
     RetroAchievements* self = GetSingleton();
     if (self == nullptr)
+    {
         return;
+    }
 
     int id = 0;
     {
         std::lock_guard<std::recursive_mutex> lock(self->m_mutex);
         id = self->m_next_request_id++;
-        self->m_pending[id] = PendingRequest{ callback, callback_data };
+        self->m_pending[id] = PendingRequest{callback, callback_data};
     }
 
     // post_data null means the request may go out as a GET.
-    self->EmitDeferred("ra_http_request", Array::make(
-        id,
-        ToGodot(request->url),
-        ToGodot(request->post_data),
-        ToGodot(request->content_type)));
+    self->EmitDeferred("ra_http_request", Array::make(id, ToGodot(request->url), ToGodot(request->post_data),
+                                                      ToGodot(request->content_type)));
 }
 
-uint32_t RetroAchievements::ReadMemory(uint32_t address, uint8_t* buffer,
-                                       uint32_t num_bytes, rc_client_t* /*client*/)
+uint32_t RetroAchievements::ReadMemory(uint32_t address, uint8_t* buffer, uint32_t num_bytes, rc_client_t* /*client*/)
 {
     RetroAchievements* self = GetSingleton();
     if (self == nullptr || !self->m_memory_initialized)
+    {
         return 0;
+    }
 
     // No lock. This only ever runs inside do_frame/idle, which already hold the
     // mutex, and taking it again here would serialize every single memory read an
@@ -275,14 +285,18 @@ uint32_t RetroAchievements::ReadMemory(uint32_t address, uint8_t* buffer,
 void RetroAchievements::LogMessage(const char* message, const rc_client_t* /*client*/)
 {
     if (message)
+    {
         Log(std::string("rcheevos: ") + message);
+    }
 }
 
 void RetroAchievements::EventHandler(const rc_client_event_t* event, rc_client_t* client)
 {
     RetroAchievements* self = GetSingleton();
     if (self == nullptr || event == nullptr)
+    {
         return;
+    }
 
     switch (event->type)
     {
@@ -290,13 +304,13 @@ void RetroAchievements::EventHandler(const rc_client_event_t* event, rc_client_t
     {
         const rc_client_achievement_t* achievement = event->achievement;
         if (achievement == nullptr)
+        {
             break;
-        self->EmitDeferred("ra_achievement_triggered", Array::make(
-            static_cast<int64_t>(achievement->id),
-            ToGodot(achievement->title),
-            ToGodot(achievement->description),
-            static_cast<int64_t>(achievement->points),
-            AchievementBadge(achievement, RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED)));
+        }
+        self->EmitDeferred("ra_achievement_triggered",
+                           Array::make(static_cast<int64_t>(achievement->id), ToGodot(achievement->title),
+                                       ToGodot(achievement->description), static_cast<int64_t>(achievement->points),
+                                       AchievementBadge(achievement, RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED)));
         break;
     }
 
@@ -305,12 +319,13 @@ void RetroAchievements::EventHandler(const rc_client_event_t* event, rc_client_t
     {
         const rc_client_achievement_t* achievement = event->achievement;
         if (achievement == nullptr)
+        {
             break;
+        }
         const bool shown = event->type == RC_CLIENT_EVENT_ACHIEVEMENT_CHALLENGE_INDICATOR_SHOW;
-        self->EmitDeferred("ra_challenge_indicator", Array::make(
-            static_cast<int64_t>(achievement->id),
-            AchievementBadge(achievement, RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED),
-            shown));
+        self->EmitDeferred("ra_challenge_indicator",
+                           Array::make(static_cast<int64_t>(achievement->id),
+                                       AchievementBadge(achievement, RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED), shown));
         break;
     }
 
@@ -323,35 +338,30 @@ void RetroAchievements::EventHandler(const rc_client_event_t* event, rc_client_t
         // The hide event carries no achievement; the UI just takes the panel down.
         if (achievement == nullptr)
         {
-            self->EmitDeferred("ra_progress_indicator", Array::make(
-                0, String(), String(), 0.0, String(), false));
+            self->EmitDeferred("ra_progress_indicator", Array::make(0, String(), String(), 0.0, String(), false));
             break;
         }
-        self->EmitDeferred("ra_progress_indicator", Array::make(
-            static_cast<int64_t>(achievement->id),
-            ToGodot(achievement->title),
-            String::utf8(achievement->measured_progress),
-            static_cast<double>(achievement->measured_percent),
-            AchievementBadge(achievement, RC_CLIENT_ACHIEVEMENT_STATE_ACTIVE),
-            shown));
+        self->EmitDeferred("ra_progress_indicator",
+                           Array::make(static_cast<int64_t>(achievement->id), ToGodot(achievement->title),
+                                       String::utf8(achievement->measured_progress),
+                                       static_cast<double>(achievement->measured_percent),
+                                       AchievementBadge(achievement, RC_CLIENT_ACHIEVEMENT_STATE_ACTIVE), shown));
         break;
     }
 
     case RC_CLIENT_EVENT_GAME_COMPLETED:
     {
         const rc_client_game_t* game = rc_client_get_game_info(client);
-        self->EmitDeferred("ra_game_completed", Array::make(
-            game ? static_cast<int64_t>(game->id) : 0,
-            game ? ToGodot(game->title) : String()));
+        self->EmitDeferred("ra_game_completed", Array::make(game ? static_cast<int64_t>(game->id) : 0,
+                                                            game ? ToGodot(game->title) : String()));
         break;
     }
 
     case RC_CLIENT_EVENT_SERVER_ERROR:
     {
         const rc_client_server_error_t* error = event->server_error;
-        self->EmitDeferred("ra_server_error", Array::make(
-            error ? ToGodot(error->api) : String(),
-            error ? ToGodot(error->error_message) : String()));
+        self->EmitDeferred("ra_server_error", Array::make(error ? ToGodot(error->api) : String(),
+                                                          error ? ToGodot(error->error_message) : String()));
         break;
     }
 
@@ -374,15 +384,23 @@ bool RetroAchievements::ClaimSession(Wrapper* wrapper, uint32_t console_id)
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
 
     if (!m_enabled || m_client == nullptr || wrapper == nullptr)
+    {
         return false;
+    }
     if (console_id == 0)
+    {
         return false;
+    }
     if (rc_client_get_user_info(m_client) == nullptr)
+    {
         return false;
+    }
     // RetroAchievements tracks one game session per user, so a second cabinet
     // powering on simply runs without achievements.
     if (m_session_owner != nullptr && m_session_owner != wrapper)
+    {
         return false;
+    }
 
     m_session_owner = wrapper;
     m_console_id = console_id;
@@ -393,7 +411,9 @@ void RetroAchievements::ReleaseSession(Wrapper* wrapper)
 {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     if (m_session_owner != wrapper)
+    {
         return;
+    }
     UnloadGame(wrapper);
     m_session_owner = nullptr;
     m_console_id = 0;
@@ -405,19 +425,21 @@ bool RetroAchievements::HoldsSession(const Wrapper* wrapper) const
     return wrapper != nullptr && m_session_owner == wrapper;
 }
 
-void RetroAchievements::BeginLoadGame(Wrapper* wrapper, const std::string& file_path,
-                                      const uint8_t* data, size_t data_size)
+void RetroAchievements::BeginLoadGame(Wrapper* wrapper, const std::string& file_path, const uint8_t* data,
+                                      size_t data_size)
 {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
 
     if (m_client == nullptr || m_session_owner != wrapper)
+    {
         return;
+    }
 
     if (!wrapper->GetSupportsAchievements())
     {
         Log("RetroAchievements: core declined achievement support");
         EmitDeferred("ra_game_loaded", Array::make(false, 0, String(), String(), 0, 0,
-            String("This core does not support achievements")));
+                                                   String("This core does not support achievements")));
         return;
     }
 
@@ -430,12 +452,12 @@ void RetroAchievements::BeginLoadGame(Wrapper* wrapper, const std::string& file_
     const retro_memory_map memory_map = wrapper->GetMemoryMap();
     // Falls back to retro_get_memory_data when the core sent no descriptors,
     // which is why cores with only a flat SYSTEM_RAM still work.
-    if (!rc_libretro_memory_init(&m_memory_regions, &memory_map,
-            GetCoreMemoryInfo, m_console_id))
+    if (!rc_libretro_memory_init(&m_memory_regions, &memory_map, GetCoreMemoryInfo, m_console_id))
     {
         LogWarning("RetroAchievements: no usable memory regions for this core");
-        EmitDeferred("ra_game_loaded", Array::make(false, 0, String(), String(), 0, 0,
-            String("This core does not expose memory RetroAchievements can read")));
+        EmitDeferred("ra_game_loaded",
+                     Array::make(false, 0, String(), String(), 0, 0,
+                                 String("This core does not expose memory RetroAchievements can read")));
         return;
     }
     m_memory_initialized = true;
@@ -443,45 +465,48 @@ void RetroAchievements::BeginLoadGame(Wrapper* wrapper, const std::string& file_
 
     // Disc cores never read the ROM into a buffer, so data is null and rc_hash
     // opens the path itself; cartridge cores hand over the bytes already resident.
-    rc_client_begin_identify_and_load_game(m_client, m_console_id,
-        file_path.c_str(), data, data_size, LoadGameCallback, nullptr);
+    rc_client_begin_identify_and_load_game(m_client, m_console_id, file_path.c_str(), data, data_size, LoadGameCallback,
+                                           nullptr);
 }
 
 void RetroAchievements::GetCoreMemoryInfo(uint32_t id, rc_libretro_core_memory_info_t* info)
 {
     if (info == nullptr)
+    {
         return;
+    }
     info->data = nullptr;
     info->size = 0;
 
     RetroAchievements* self = GetSingleton();
     if (self == nullptr || self->m_session_owner == nullptr)
+    {
         return;
+    }
 
     self->m_session_owner->GetCoreMemory(id, info->data, info->size);
 }
 
-void RetroAchievements::LoadGameCallback(int result, const char* error_message,
-                                         rc_client_t* client, void* /*userdata*/)
+void RetroAchievements::LoadGameCallback(int result, const char* error_message, rc_client_t* client, void* /*userdata*/)
 {
     RetroAchievements* self = GetSingleton();
     if (self == nullptr)
+    {
         return;
+    }
 
     if (result != RC_OK)
     {
         // RC_NO_GAME_LOADED is the ordinary "this ROM has no achievement set"
         // outcome, not a failure worth alarming the player about.
-        self->EmitDeferred("ra_game_loaded", Array::make(false, 0, String(), String(), 0, 0,
-            ToGodot(error_message)));
+        self->EmitDeferred("ra_game_loaded", Array::make(false, 0, String(), String(), 0, 0, ToGodot(error_message)));
         return;
     }
 
     const rc_client_game_t* game = rc_client_get_game_info(client);
     if (game == nullptr)
     {
-        self->EmitDeferred("ra_game_loaded", Array::make(false, 0, String(), String(), 0, 0,
-            String("no game info")));
+        self->EmitDeferred("ra_game_loaded", Array::make(false, 0, String(), String(), 0, 0, String("no game info")));
         return;
     }
 
@@ -491,20 +516,19 @@ void RetroAchievements::LoadGameCallback(int result, const char* error_message,
     char badge[256] = {};
     rc_client_game_get_image_url(game, badge, sizeof(badge));
 
-    self->EmitDeferred("ra_game_loaded", Array::make(true,
-        static_cast<int64_t>(game->id),
-        ToGodot(game->title),
-        String::utf8(badge),
-        static_cast<int64_t>(summary.num_core_achievements),
-        static_cast<int64_t>(summary.num_unlocked_achievements),
-        String()));
+    self->EmitDeferred("ra_game_loaded",
+                       Array::make(true, static_cast<int64_t>(game->id), ToGodot(game->title), String::utf8(badge),
+                                   static_cast<int64_t>(summary.num_core_achievements),
+                                   static_cast<int64_t>(summary.num_unlocked_achievements), String()));
 }
 
 void RetroAchievements::UnloadGame(Wrapper* wrapper)
 {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     if (m_client == nullptr || m_session_owner != wrapper)
+    {
         return;
+    }
 
     rc_client_unload_game(m_client);
     m_game_begun = false;
@@ -519,32 +543,42 @@ void RetroAchievements::RefreshMemory(Wrapper* wrapper)
 {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     if (m_client == nullptr || m_session_owner != wrapper || !m_game_begun)
+    {
         return;
+    }
 
     const uint8_t* before = m_memory_regions.data[0];
     const size_t size_before = m_memory_regions.total_size;
     const retro_memory_map memory_map = wrapper->GetMemoryMap();
-    m_memory_initialized = rc_libretro_memory_init(&m_memory_regions, &memory_map,
-        GetCoreMemoryInfo, m_console_id) != 0;
+    m_memory_initialized =
+        rc_libretro_memory_init(&m_memory_regions, &memory_map, GetCoreMemoryInfo, m_console_id) != 0;
     // With no RAM, DoFrame stands still until a later refresh finds some.
     if (!m_memory_initialized)
+    {
         LogWarning("RetroAchievements: the core has no readable memory now; achievements wait for it");
+    }
     else if (before != m_memory_regions.data[0] || size_before != m_memory_regions.total_size)
+    {
         Log("RetroAchievements: the core moved its memory; reading it at its new address");
+    }
 }
 
 void RetroAchievements::SuspendMemory(Wrapper* wrapper)
 {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     if (m_session_owner == wrapper)
+    {
         m_memory_initialized = false;
+    }
 }
 
 void RetroAchievements::DoFrame(Wrapper* wrapper)
 {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     if (m_client == nullptr || m_session_owner != wrapper || !m_memory_initialized)
+    {
         return;
+    }
     rc_client_do_frame(m_client);
 }
 
@@ -552,10 +586,14 @@ void RetroAchievements::Idle()
 {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     if (m_client == nullptr)
+    {
         return;
+    }
     // do_frame calls idle internally, so this is only for when nothing is running.
     if (m_session_owner != nullptr && m_memory_initialized)
+    {
         return;
+    }
     rc_client_idle(m_client);
 }
 
@@ -565,18 +603,22 @@ Dictionary RetroAchievements::GetUserInfo() const
 
     Dictionary result;
     if (m_client == nullptr)
+    {
         return result;
+    }
 
     const rc_client_user_t* user = rc_client_get_user_info(m_client);
     if (user == nullptr)
+    {
         return result;
+    }
 
-    result["username"]      = ToGodot(user->username);
-    result["display_name"]  = ToGodot(user->display_name);
-    result["token"]         = ToGodot(user->token);
-    result["score"]         = static_cast<int64_t>(user->score);
+    result["username"] = ToGodot(user->username);
+    result["display_name"] = ToGodot(user->display_name);
+    result["token"] = ToGodot(user->token);
+    result["score"] = static_cast<int64_t>(user->score);
     result["score_softcore"] = static_cast<int64_t>(user->score_softcore);
-    result["avatar_url"]    = ToGodot(user->avatar_url);
+    result["avatar_url"] = ToGodot(user->avatar_url);
     return result;
 }
 
@@ -586,11 +628,15 @@ Dictionary RetroAchievements::GetGameInfo() const
 
     Dictionary result;
     if (m_client == nullptr)
+    {
         return result;
+    }
 
     const rc_client_game_t* game = rc_client_get_game_info(m_client);
     if (game == nullptr)
+    {
         return result;
+    }
 
     rc_client_user_game_summary_t summary = {};
     rc_client_get_user_game_summary(m_client, &summary);
@@ -598,36 +644,36 @@ Dictionary RetroAchievements::GetGameInfo() const
     char badge[256] = {};
     rc_client_game_get_image_url(game, badge, sizeof(badge));
 
-    result["id"]         = static_cast<int64_t>(game->id);
-    result["title"]      = ToGodot(game->title);
-    result["hash"]       = ToGodot(game->hash);
-    result["badge_url"]  = String::utf8(badge);
+    result["id"] = static_cast<int64_t>(game->id);
+    result["title"] = ToGodot(game->title);
+    result["hash"] = ToGodot(game->hash);
+    result["badge_url"] = String::utf8(badge);
     result["console_id"] = static_cast<int64_t>(game->console_id);
     result["num_achievements"] = static_cast<int64_t>(summary.num_core_achievements);
-    result["num_unlocked"]     = static_cast<int64_t>(summary.num_unlocked_achievements);
-    result["points_total"]     = static_cast<int64_t>(summary.points_core);
-    result["points_unlocked"]  = static_cast<int64_t>(summary.points_unlocked);
+    result["num_unlocked"] = static_cast<int64_t>(summary.num_unlocked_achievements);
+    result["points_total"] = static_cast<int64_t>(summary.points_core);
+    result["points_unlocked"] = static_cast<int64_t>(summary.points_unlocked);
     return result;
 }
 
 Dictionary RetroAchievements::DescribeAchievement(const rc_client_achievement_t* achievement) const
 {
     Dictionary entry;
-    entry["id"]          = static_cast<int64_t>(achievement->id);
-    entry["title"]       = ToGodot(achievement->title);
+    entry["id"] = static_cast<int64_t>(achievement->id);
+    entry["title"] = ToGodot(achievement->title);
     entry["description"] = ToGodot(achievement->description);
-    entry["points"]      = static_cast<int64_t>(achievement->points);
-    entry["state"]       = static_cast<int64_t>(achievement->state);
-    entry["category"]    = static_cast<int64_t>(achievement->category);
-    entry["bucket"]      = static_cast<int64_t>(achievement->bucket);
-    entry["type"]        = static_cast<int64_t>(achievement->type);
-    entry["unlocked"]    = achievement->state == RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED;
+    entry["points"] = static_cast<int64_t>(achievement->points);
+    entry["state"] = static_cast<int64_t>(achievement->state);
+    entry["category"] = static_cast<int64_t>(achievement->category);
+    entry["bucket"] = static_cast<int64_t>(achievement->bucket);
+    entry["type"] = static_cast<int64_t>(achievement->type);
+    entry["unlocked"] = achievement->state == RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED;
     entry["unlock_time"] = static_cast<int64_t>(achievement->unlock_time);
-    entry["rarity"]      = static_cast<double>(achievement->rarity);
+    entry["rarity"] = static_cast<double>(achievement->rarity);
     entry["measured_progress"] = String::utf8(achievement->measured_progress);
-    entry["measured_percent"]  = static_cast<double>(achievement->measured_percent);
-    entry["badge_url"]         = AchievementBadge(achievement, RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED);
-    entry["badge_locked_url"]  = AchievementBadge(achievement, RC_CLIENT_ACHIEVEMENT_STATE_ACTIVE);
+    entry["measured_percent"] = static_cast<double>(achievement->measured_percent);
+    entry["badge_url"] = AchievementBadge(achievement, RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED);
+    entry["badge_locked_url"] = AchievementBadge(achievement, RC_CLIENT_ACHIEVEMENT_STATE_ACTIVE);
     return entry;
 }
 
@@ -637,13 +683,16 @@ Array RetroAchievements::GetAchievements() const
 
     Array result;
     if (m_client == nullptr)
+    {
         return result;
+    }
 
-    rc_client_achievement_list_t* list = rc_client_create_achievement_list(m_client,
-        RC_CLIENT_ACHIEVEMENT_CATEGORY_CORE,
-        RC_CLIENT_ACHIEVEMENT_LIST_GROUPING_LOCK_STATE);
+    rc_client_achievement_list_t* list = rc_client_create_achievement_list(
+        m_client, RC_CLIENT_ACHIEVEMENT_CATEGORY_CORE, RC_CLIENT_ACHIEVEMENT_LIST_GROUPING_LOCK_STATE);
     if (list == nullptr)
+    {
         return result;
+    }
 
     // Flattened. The buckets carry ordering the UI wants (unlocked last), so the
     // list is emitted in bucket order and each entry keeps its bucket id.
@@ -654,7 +703,9 @@ Array RetroAchievements::GetAchievements() const
         {
             const rc_client_achievement_t* achievement = bucket.achievements[a];
             if (achievement == nullptr)
+            {
                 continue;
+            }
             Dictionary entry = DescribeAchievement(achievement);
             entry["bucket_label"] = ToGodot(bucket.label);
             result.push_back(entry);
@@ -671,13 +722,17 @@ int RetroAchievements::LookupAchievements(int console_id, const String& rom_path
 {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     if (m_client == nullptr || !m_enabled || console_id <= 0 || rom_path.is_empty())
+    {
         return 0;
+    }
 
     // The set is public, but which of it the player has earned is not: both the
     // game data and the unlocks calls are made as them.
     const rc_client_user_t* user = rc_client_get_user_info(m_client);
     if (user == nullptr || user->token == nullptr)
+    {
         return 0;
+    }
 
     // The hash is the console's own rule, not a plain md5 of the file — an iNES
     // header off the front here, a copier header there, a disc's boot executable
@@ -716,34 +771,26 @@ int RetroAchievements::LookupAchievements(int console_id, const String& rom_path
     return raw->handle;
 }
 
-void RetroAchievements::DispatchLookup(const rc_api_request_t& request,
-                                       rc_client_server_callback_t step, Lookup* state)
+void RetroAchievements::DispatchLookup(const rc_api_request_t& request, rc_client_server_callback_t step, Lookup* state)
 {
     int id = 0;
     {
         std::lock_guard<std::recursive_mutex> lock(m_mutex);
         id = m_next_request_id++;
-        m_pending[id] = PendingRequest{ step, state };
+        m_pending[id] = PendingRequest{step, state};
     }
-    EmitDeferred("ra_http_request", Array::make(
-        id,
-        ToGodot(request.url),
-        ToGodot(request.post_data),
-        ToGodot(request.content_type)));
+    EmitDeferred("ra_http_request",
+                 Array::make(id, ToGodot(request.url), ToGodot(request.post_data), ToGodot(request.content_type)));
 }
 
 void RetroAchievements::FinishLookup(Lookup* state, const String& error)
 {
     if (state == nullptr)
+    {
         return;
-    EmitDeferred("ra_lookup_result", Array::make(
-        state->handle,
-        error.is_empty(),
-        static_cast<int64_t>(state->game_id),
-        state->title,
-        state->badge_url,
-        state->achievements,
-        error));
+    }
+    EmitDeferred("ra_lookup_result", Array::make(state->handle, error.is_empty(), static_cast<int64_t>(state->game_id),
+                                                 state->title, state->badge_url, state->achievements, error));
 
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     m_lookups.erase(state->handle);
@@ -754,15 +801,18 @@ void RetroAchievements::LookupHashResponse(const rc_api_server_response_t* respo
     RetroAchievements* self = GetSingleton();
     Lookup* state = static_cast<Lookup*>(userdata);
     if (self == nullptr || state == nullptr)
+    {
         return;
+    }
 
     rc_api_resolve_hash_response_t parsed = {};
     const int result = rc_api_process_resolve_hash_server_response(&parsed, response);
     const uint32_t game_id = parsed.game_id;
-    const String error = result == RC_OK && parsed.response.succeeded
-        ? String()
-        : String::utf8(parsed.response.error_message != nullptr
-            ? parsed.response.error_message : "Could not reach RetroAchievements.");
+    const String error =
+        result == RC_OK && parsed.response.succeeded
+            ? String()
+            : String::utf8(parsed.response.error_message != nullptr ? parsed.response.error_message
+                                                                    : "Could not reach RetroAchievements.");
     rc_api_destroy_resolve_hash_response(&parsed);
 
     if (!error.is_empty())
@@ -799,14 +849,17 @@ void RetroAchievements::LookupGameDataResponse(const rc_api_server_response_t* r
     RetroAchievements* self = GetSingleton();
     Lookup* state = static_cast<Lookup*>(userdata);
     if (self == nullptr || state == nullptr)
+    {
         return;
+    }
 
     rc_api_fetch_game_data_response_t parsed = {};
     const int result = rc_api_process_fetch_game_data_server_response(&parsed, response);
     if (result != RC_OK || !parsed.response.succeeded)
     {
-        const String error = String::utf8(parsed.response.error_message != nullptr
-            ? parsed.response.error_message : "Could not read this game's achievements.");
+        const String error =
+            String::utf8(parsed.response.error_message != nullptr ? parsed.response.error_message
+                                                                  : "Could not read this game's achievements.");
         rc_api_destroy_fetch_game_data_response(&parsed);
         self->FinishLookup(state, error);
         return;
@@ -821,17 +874,19 @@ void RetroAchievements::LookupGameDataResponse(const rc_api_server_response_t* r
         // achievements are ones RA has not approved, and a list that includes
         // them would not agree with the one you see playing.
         if (def.category != RC_ACHIEVEMENT_CATEGORY_CORE)
+        {
             continue;
+        }
         Dictionary entry;
-        entry["id"]          = static_cast<int64_t>(def.id);
-        entry["title"]       = ToGodot(def.title);
+        entry["id"] = static_cast<int64_t>(def.id);
+        entry["title"] = ToGodot(def.title);
         entry["description"] = ToGodot(def.description);
-        entry["points"]      = static_cast<int64_t>(def.points);
-        entry["type"]        = static_cast<int64_t>(def.type);
-        entry["rarity"]      = static_cast<double>(def.rarity);
-        entry["badge_url"]        = ToGodot(def.badge_url);
+        entry["points"] = static_cast<int64_t>(def.points);
+        entry["type"] = static_cast<int64_t>(def.type);
+        entry["rarity"] = static_cast<double>(def.rarity);
+        entry["badge_url"] = ToGodot(def.badge_url);
         entry["badge_locked_url"] = ToGodot(def.badge_locked_url);
-        entry["unlocked"]    = false;
+        entry["unlocked"] = false;
         state->index_by_id[def.id] = static_cast<int>(state->achievements.size());
         state->achievements.push_back(entry);
     }
@@ -858,7 +913,9 @@ void RetroAchievements::LookupUnlocksResponse(const rc_api_server_response_t* re
     RetroAchievements* self = GetSingleton();
     Lookup* state = static_cast<Lookup*>(userdata);
     if (self == nullptr || state == nullptr)
+    {
         return;
+    }
 
     rc_api_fetch_user_unlocks_response_t parsed = {};
     const int result = rc_api_process_fetch_user_unlocks_server_response(&parsed, response);
@@ -868,7 +925,9 @@ void RetroAchievements::LookupUnlocksResponse(const rc_api_server_response_t* re
         {
             auto it = state->index_by_id.find(parsed.achievement_ids[i]);
             if (it == state->index_by_id.end())
+            {
                 continue;
+            }
             Dictionary entry = state->achievements[it->second];
             entry["unlocked"] = true;
             state->achievements[it->second] = entry;
@@ -884,12 +943,16 @@ String RetroAchievements::GetRichPresence() const
 {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     if (m_client == nullptr || !rc_client_has_rich_presence(m_client))
+    {
         return String();
+    }
 
     char buffer[512] = {};
     const size_t written = rc_client_get_rich_presence_message(m_client, buffer, sizeof(buffer));
     if (written == 0)
+    {
         return String();
+    }
     return String::utf8(buffer);
 }
 
@@ -898,7 +961,9 @@ void RetroAchievements::EmitDeferred(const StringName& signal, const Array& args
     Array full;
     full.push_back(signal);
     for (int i = 0; i < args.size(); ++i)
+    {
         full.push_back(args[i]);
+    }
 
     // rc_client events arrive on whichever thread called into it, usually an
     // emulation thread, and a Godot signal must be emitted on the main one.
@@ -915,7 +980,8 @@ void RetroAchievements::_bind_methods()
     ClassDB::bind_method(D_METHOD("LoginWithToken", "username", "token"), &RetroAchievements::LoginWithToken);
     ClassDB::bind_method(D_METHOD("Logout"), &RetroAchievements::Logout);
     ClassDB::bind_method(D_METHOD("IsLoggedIn"), &RetroAchievements::IsLoggedIn);
-    ClassDB::bind_method(D_METHOD("HttpResponse", "request_id", "http_status", "body"), &RetroAchievements::HttpResponse);
+    ClassDB::bind_method(D_METHOD("HttpResponse", "request_id", "http_status", "body"),
+                         &RetroAchievements::HttpResponse);
     ClassDB::bind_method(D_METHOD("GetUserInfo"), &RetroAchievements::GetUserInfo);
     ClassDB::bind_method(D_METHOD("GetGameInfo"), &RetroAchievements::GetGameInfo);
     ClassDB::bind_method(D_METHOD("GetAchievements"), &RetroAchievements::GetAchievements);
@@ -925,62 +991,38 @@ void RetroAchievements::_bind_methods()
 
     /// The answer to one LookupAchievements. `ok` false carries a reason in
     /// `error`; ok with game_id 0 means RA simply does not know this ROM.
-    ADD_SIGNAL(MethodInfo("ra_lookup_result",
-        PropertyInfo(Variant::INT,    "handle"),
-        PropertyInfo(Variant::BOOL,   "ok"),
-        PropertyInfo(Variant::INT,    "game_id"),
-        PropertyInfo(Variant::STRING, "title"),
-        PropertyInfo(Variant::STRING, "badge_url"),
-        PropertyInfo(Variant::ARRAY,  "achievements"),
-        PropertyInfo(Variant::STRING, "error")));
+    ADD_SIGNAL(MethodInfo("ra_lookup_result", PropertyInfo(Variant::INT, "handle"), PropertyInfo(Variant::BOOL, "ok"),
+                          PropertyInfo(Variant::INT, "game_id"), PropertyInfo(Variant::STRING, "title"),
+                          PropertyInfo(Variant::STRING, "badge_url"), PropertyInfo(Variant::ARRAY, "achievements"),
+                          PropertyInfo(Variant::STRING, "error")));
 
     /// A request rcheevos wants made. Reply with HttpResponse(id, status, body).
-    ADD_SIGNAL(MethodInfo("ra_http_request",
-        PropertyInfo(Variant::INT,    "request_id"),
-        PropertyInfo(Variant::STRING, "url"),
-        PropertyInfo(Variant::STRING, "post_data"),
-        PropertyInfo(Variant::STRING, "content_type")));
+    ADD_SIGNAL(MethodInfo("ra_http_request", PropertyInfo(Variant::INT, "request_id"),
+                          PropertyInfo(Variant::STRING, "url"), PropertyInfo(Variant::STRING, "post_data"),
+                          PropertyInfo(Variant::STRING, "content_type")));
     /// `token` is the connect token to store in place of the password.
-    ADD_SIGNAL(MethodInfo("ra_login_result",
-        PropertyInfo(Variant::BOOL,   "ok"),
-        PropertyInfo(Variant::STRING, "username"),
-        PropertyInfo(Variant::STRING, "token"),
-        PropertyInfo(Variant::INT,    "score"),
-        PropertyInfo(Variant::STRING, "error")));
-    ADD_SIGNAL(MethodInfo("ra_game_loaded",
-        PropertyInfo(Variant::BOOL,   "ok"),
-        PropertyInfo(Variant::INT,    "game_id"),
-        PropertyInfo(Variant::STRING, "title"),
-        PropertyInfo(Variant::STRING, "badge_url"),
-        PropertyInfo(Variant::INT,    "num_achievements"),
-        PropertyInfo(Variant::INT,    "num_unlocked"),
-        PropertyInfo(Variant::STRING, "error")));
-    ADD_SIGNAL(MethodInfo("ra_achievement_triggered",
-        PropertyInfo(Variant::INT,    "id"),
-        PropertyInfo(Variant::STRING, "title"),
-        PropertyInfo(Variant::STRING, "description"),
-        PropertyInfo(Variant::INT,    "points"),
-        PropertyInfo(Variant::STRING, "badge_url")));
-    ADD_SIGNAL(MethodInfo("ra_progress_indicator",
-        PropertyInfo(Variant::INT,    "id"),
-        PropertyInfo(Variant::STRING, "title"),
-        PropertyInfo(Variant::STRING, "measured"),
-        PropertyInfo(Variant::FLOAT,  "percent"),
-        PropertyInfo(Variant::STRING, "badge_url"),
-        PropertyInfo(Variant::BOOL,   "shown")));
-    ADD_SIGNAL(MethodInfo("ra_challenge_indicator",
-        PropertyInfo(Variant::INT,    "id"),
-        PropertyInfo(Variant::STRING, "badge_url"),
-        PropertyInfo(Variant::BOOL,   "shown")));
-    ADD_SIGNAL(MethodInfo("ra_game_completed",
-        PropertyInfo(Variant::INT,    "game_id"),
-        PropertyInfo(Variant::STRING, "title")));
-    ADD_SIGNAL(MethodInfo("ra_server_error",
-        PropertyInfo(Variant::STRING, "api"),
-        PropertyInfo(Variant::STRING, "message")));
+    ADD_SIGNAL(MethodInfo("ra_login_result", PropertyInfo(Variant::BOOL, "ok"),
+                          PropertyInfo(Variant::STRING, "username"), PropertyInfo(Variant::STRING, "token"),
+                          PropertyInfo(Variant::INT, "score"), PropertyInfo(Variant::STRING, "error")));
+    ADD_SIGNAL(MethodInfo("ra_game_loaded", PropertyInfo(Variant::BOOL, "ok"), PropertyInfo(Variant::INT, "game_id"),
+                          PropertyInfo(Variant::STRING, "title"), PropertyInfo(Variant::STRING, "badge_url"),
+                          PropertyInfo(Variant::INT, "num_achievements"), PropertyInfo(Variant::INT, "num_unlocked"),
+                          PropertyInfo(Variant::STRING, "error")));
+    ADD_SIGNAL(MethodInfo("ra_achievement_triggered", PropertyInfo(Variant::INT, "id"),
+                          PropertyInfo(Variant::STRING, "title"), PropertyInfo(Variant::STRING, "description"),
+                          PropertyInfo(Variant::INT, "points"), PropertyInfo(Variant::STRING, "badge_url")));
+    ADD_SIGNAL(MethodInfo("ra_progress_indicator", PropertyInfo(Variant::INT, "id"),
+                          PropertyInfo(Variant::STRING, "title"), PropertyInfo(Variant::STRING, "measured"),
+                          PropertyInfo(Variant::FLOAT, "percent"), PropertyInfo(Variant::STRING, "badge_url"),
+                          PropertyInfo(Variant::BOOL, "shown")));
+    ADD_SIGNAL(MethodInfo("ra_challenge_indicator", PropertyInfo(Variant::INT, "id"),
+                          PropertyInfo(Variant::STRING, "badge_url"), PropertyInfo(Variant::BOOL, "shown")));
+    ADD_SIGNAL(
+        MethodInfo("ra_game_completed", PropertyInfo(Variant::INT, "game_id"), PropertyInfo(Variant::STRING, "title")));
+    ADD_SIGNAL(
+        MethodInfo("ra_server_error", PropertyInfo(Variant::STRING, "api"), PropertyInfo(Variant::STRING, "message")));
     /// False when an unlock could not be delivered and is queued; true when the
     /// queue has drained.
-    ADD_SIGNAL(MethodInfo("ra_connection_changed",
-        PropertyInfo(Variant::BOOL, "connected")));
+    ADD_SIGNAL(MethodInfo("ra_connection_changed", PropertyInfo(Variant::BOOL, "connected")));
 }
 }

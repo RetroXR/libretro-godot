@@ -77,7 +77,7 @@ struct LinkCoordinator::Domain
     /// link_bus still holds: pulled in Reconcile once it lets them go.
     std::vector<std::pair<unsigned, unsigned>> leftover;
     bool saving = false;
-    std::condition_variable edge_cv;   ///< a saver waiting for every console to stand at an edge
+    std::condition_variable edge_cv; ///< a saver waiting for every console to stand at an edge
 };
 
 struct LinkCoordinator::Console
@@ -91,7 +91,7 @@ struct LinkCoordinator::Console
     bool in_frame = false;
     bool stopping = false;
     bool parked = false;
-    retro_link_wait* const* wait_list = nullptr;   ///< the parked advance's entries
+    retro_link_wait* const* wait_list = nullptr; ///< the parked advance's entries
     unsigned wait_n = 0;
     std::condition_variable cv;
 
@@ -105,41 +105,41 @@ struct LinkCoordinator::Console
     // Co-scheduling. A member's frame runs on `co`, on its leader's thread.
     enum class CoState
     {
-        Idle,        ///< at an edge, no frame asked for
-        Requested,   ///< its emulation thread asks for a frame
+        Idle,      ///< at an edge, no frame asked for
+        Requested, ///< its emulation thread asks for a frame
         Running,
-        Parked,      ///< in an advance not grantable when it was made
-        Done,        ///< the frame ended; its emulation thread not yet told
+        Parked, ///< in an advance not grantable when it was made
+        Done,   ///< the frame ended; its emulation thread not yet told
     };
-    Group* g = nullptr;      ///< the group it is a member of
-    Group* lead = nullptr;   ///< the group it leads
+    Group* g = nullptr;    ///< the group it is a member of
+    Group* lead = nullptr; ///< the group it leads
     Co::Handle co = nullptr;
-    Co::Handle ret = nullptr;   ///< the leader's context it returns to
+    Co::Handle ret = nullptr; ///< the leader's context it returns to
     CoState co_state = CoState::Idle;
     RunFn run = nullptr;
     void* user = nullptr;
     Affinity affinity = Affinity::Free;
-    bool offered = false;    ///< its frames come through RunFrame
+    bool offered = false; ///< its frames come through RunFrame
     bool foreign_noted = false;
-    bool started = false;        ///< has run a frame: the power-on barrier is behind it
-    unsigned held_calls = 0;     ///< RunFrame calls held at power-on
+    bool started = false;    ///< has run a frame: the power-on barrier is behind it
+    unsigned held_calls = 0; ///< RunFrame calls held at power-on
     // Its standing advance was blocked, when last tested, by console test_by,
     // whose buses then stood at test_changes: still blocked until they move.
     bool test_valid = false;
     unsigned test_by = 0;
     uint64_t test_changes = 0;
     uint64_t test_shape = 0;
-    uint64_t admitted = 0;   ///< the leader's step its last frame started in
+    uint64_t admitted = 0; ///< the leader's step its last frame started in
 };
 
 struct LinkCoordinator::Group
 {
     Domain* d = nullptr;
     Console* leader = nullptr;
-    std::vector<Console*> members;    ///< not the leader; by bus index
-    std::thread::id tid;              ///< the leader's thread
-    Console* current = nullptr;       ///< the member running now
-    uint64_t step = 0;                ///< the leader's frames
+    std::vector<Console*> members; ///< not the leader; by bus index
+    std::thread::id tid;           ///< the leader's thread
+    Console* current = nullptr;    ///< the member running now
+    uint64_t step = 0;             ///< the leader's frames
     bool dissolving = false;
     bool leader_waiting = false;
 };
@@ -149,9 +149,9 @@ struct LinkCoordinator::Port
     uint64_t id = 0;
     Console* k = nullptr;
     unsigned port = 0;
-    retro_link_port_t* bp = nullptr;   ///< link_bus's record, once attached
+    retro_link_port_t* bp = nullptr; ///< link_bus's record, once attached
     bool attached = false;
-    bool placed = false;               ///< has stood at an edge of its console since it attached
+    bool placed = false; ///< has stood at an edge of its console since it attached
     int seat = -1;
     // SeatOrder's answer, good while m_shape_epoch is seats_shape.
     std::vector<unsigned> bus_to_seat;
@@ -159,9 +159,9 @@ struct LinkCoordinator::Port
     uint64_t seats_shape = ~0ull;
     uint64_t sent = 0;
     uint64_t delivered = 0;
-    bool refused = false;              ///< its cable was refused, and that was logged
+    bool refused = false; ///< its cable was refused, and that was logged
     Cost cost;
-    std::vector<Port*> applied;        ///< cables link_bus holds for it
+    std::vector<Port*> applied; ///< cables link_bus holds for it
 };
 
 LinkCoordinator& LinkCoordinator::Get()
@@ -227,8 +227,12 @@ const void* RETRO_CALLCONV LinkPeekCb(retro_link_port_t* handle, uint64_t* tick,
 LinkCoordinator::Domain& LinkCoordinator::DomainFor(const void* key)
 {
     for (auto& d : m_domains)
+    {
         if (d->key == key)
+        {
             return *d;
+        }
+    }
     m_domains.push_back(std::make_unique<Domain>());
     Domain& d = *m_domains.back();
     d.key = key;
@@ -239,34 +243,49 @@ LinkCoordinator::Domain& LinkCoordinator::DomainFor(const void* key)
 LinkCoordinator::Console* LinkCoordinator::FindConsole(Wrapper* owner)
 {
     for (auto& k : m_consoles)
+    {
         if (k->owner == owner && !k->stopping)
+        {
             return k.get();
+        }
+    }
     return nullptr;
 }
 
 LinkCoordinator::Console* LinkCoordinator::ConsoleFor(Wrapper* owner)
 {
     if (!owner)
+    {
         return nullptr;
+    }
     if (Console* k = FindConsole(owner))
+    {
         return k;
+    }
 
     // A stopped console of the same owner is done with: its thread has left.
-    m_consoles.erase(std::remove_if(m_consoles.begin(), m_consoles.end(),
-                                    [owner](const std::unique_ptr<Console>& k)
+    m_consoles.erase(std::remove_if(m_consoles.begin(), m_consoles.end(), [owner](const std::unique_ptr<Console>& k)
                                     { return k->owner == owner && k->stopping && !k->parked && !k->g && !k->lead; }),
                      m_consoles.end());
 
     const void* key = nullptr;
     for (const auto& entry : m_domain_of)
+    {
         if (entry.first == owner)
+        {
             key = entry.second;
+        }
+    }
     Domain& d = DomainFor(key);
     if (!d.bus)
+    {
         return nullptr;
+    }
     unsigned c = 0;
     while (c < DOMAIN_CONSOLES && d.slots[c])
+    {
         ++c;
+    }
     if (c == DOMAIN_CONSOLES)
     {
         LogError("Link: every console slot of this domain is taken.");
@@ -287,23 +306,31 @@ LinkCoordinator::Console* LinkCoordinator::ConsoleFor(Wrapper* owner)
         link_bus_renumbered(d.bus, c);
     }
     d.used[c] = true;
-    ++m_shape_epoch;   // the slot is another machine's now
+    ++m_shape_epoch; // the slot is another machine's now
     return &k;
 }
 
 LinkCoordinator::Port* LinkCoordinator::FindPort(Wrapper* owner, unsigned port)
 {
     for (auto& p : m_ports)
+    {
         if (p->k->owner == owner && p->port == port && !p->k->stopping)
+        {
             return p.get();
+        }
+    }
     return nullptr;
 }
 
 LinkCoordinator::Port& LinkCoordinator::PortFor(Console& k, unsigned port)
 {
     for (auto& p : m_ports)
+    {
         if (p->k == &k && p->port == port)
+        {
             return *p;
+        }
+    }
     m_ports.push_back(std::make_unique<Port>());
     Port& p = *m_ports.back();
     p.id = m_next_id++;
@@ -316,10 +343,16 @@ LinkCoordinator::Port* LinkCoordinator::Resolve(retro_link_port_t* handle)
 {
     const uint64_t id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(handle));
     if (!id)
+    {
         return nullptr;
+    }
     for (auto& p : m_ports)
+    {
         if (p->id == id)
+        {
             return p->k->stopping ? nullptr : p.get();
+        }
+    }
     return nullptr;
 }
 
@@ -327,16 +360,19 @@ void LinkCoordinator::Wake(Domain& d, bool all)
 {
     m_epoch.fetch_add(1, std::memory_order_release);
     if (all)
+    {
         ++m_shape_epoch;
+    }
     const bool released = link_bus_released(d.bus);
     for (Console* k : d.slots)
     {
         if (!k || !k->parked)
+        {
             continue;
+        }
         // Only a console whose advance can now be granted is woken: a console
         // waiting on four peers is not woken once for each of them.
-        if (k->stopping || released || !k->wait_list ||
-            link_bus_grantable(d.bus, k->c, k->wait_list, k->wait_n))
+        if (k->stopping || released || !k->wait_list || link_bus_grantable(d.bus, k->c, k->wait_list, k->wait_n))
         {
             ++m_counters.wakes;
             k->cv.notify_one();
@@ -344,18 +380,24 @@ void LinkCoordinator::Wake(Domain& d, bool all)
     }
     // A leader with nothing to run sleeps until a member can run.
     for (auto& g : m_groups)
+    {
         if (g->d == &d && g->leader_waiting && PickLocked(*g, false))
         {
             ++m_counters.wakes;
             g->leader->cv.notify_one();
         }
+    }
 }
 
 bool LinkCoordinator::AllAtEdge(const Domain& d) const
 {
     for (const Console* k : d.slots)
+    {
         if (k && k->in_frame)
+        {
             return false;
+        }
+    }
     return true;
 }
 
@@ -365,7 +407,9 @@ bool LinkCoordinator::AllAtEdge(const Domain& d) const
 void LinkCoordinator::SeatOrder(Port& p)
 {
     if (p.seats_shape == m_shape_epoch)
+    {
         return;
+    }
     p.seats_shape = m_shape_epoch;
     unsigned consoles[LINK_BUS_MAX_BUS_PORTS], ports[LINK_BUS_MAX_BUS_PORTS];
     const unsigned n = std::min<unsigned>(
@@ -375,9 +419,15 @@ void LinkCoordinator::SeatOrder(Port& p)
     {
         int seat = -1;
         if (Console* k = p.k->d->slots[consoles[i]])
+        {
             for (auto& q : m_ports)
+            {
                 if (q->k == k && q->port == ports[i])
+                {
                     seat = q->seat;
+                }
+            }
+        }
         key[i] = {seat >= 0 ? seat : 0x7fffffff, i};
     }
     std::sort(key.begin(), key.end());
@@ -399,8 +449,12 @@ void LinkCoordinator::Reconcile(Domain& d)
     auto wanted = [this](const Port* a, const Port* b)
     {
         for (const auto& l : m_links)
+        {
             if ((l.first == a && l.second == b) || (l.first == b && l.second == a))
+            {
                 return true;
+            }
+        }
         return false;
     };
     // First the cables of machines that are gone. link_bus keeps a port's cables
@@ -415,23 +469,31 @@ void LinkCoordinator::Reconcile(Domain& d)
             changed = true;
         }
         else
+        {
             ++i;
+        }
     }
     const auto held_over = [&d](const Port* p)
-    {
-        return std::find(d.leftover.begin(), d.leftover.end(), std::make_pair(p->k->c, p->port)) != d.leftover.end();
-    };
+    { return std::find(d.leftover.begin(), d.leftover.end(), std::make_pair(p->k->c, p->port)) != d.leftover.end(); };
     for (auto& p : m_ports)
     {
         if (p->k->d != &d || p->k->stopping || !p->bp || p->applied.empty())
+        {
             continue;
+        }
         bool stale = false;
         for (Port* q : p->applied)
+        {
             stale = stale || !wanted(p.get(), q);
+        }
         if (!stale || !link_bus_uncable(d.bus, p->k->c, p->port))
+        {
             continue;
+        }
         for (Port* q : p->applied)
+        {
             q->applied.erase(std::remove(q->applied.begin(), q->applied.end(), p.get()), q->applied.end());
+        }
         p->applied.clear();
         changed = true;
     }
@@ -440,17 +502,25 @@ void LinkCoordinator::Reconcile(Domain& d)
         Port* a = l.first;
         Port* b = l.second;
         if (a->k->d != &d || b->k->d != &d || !a->bp || !b->bp)
+        {
             continue;
+        }
         if (std::find(a->applied.begin(), a->applied.end(), b) != a->applied.end())
+        {
             continue;
+        }
         if (held_over(a) || held_over(b))
-            continue;   // tried again at the next edge, once the old cable is off
+        {
+            continue; // tried again at the next edge, once the old cable is off
+        }
         if (!link_bus_cable(d.bus, a->k->c, a->port, b->k->c, b->port))
         {
             if (!b->refused)
+            {
                 LogWarning("Link: the bus refuses the cable from console " + std::to_string(a->k->c) + " port " +
                            std::to_string(a->port) + " to console " + std::to_string(b->k->c) + " port " +
                            std::to_string(b->port) + "; it is tried again at each edge.");
+            }
             b->refused = true;
             continue;
         }
@@ -460,7 +530,9 @@ void LinkCoordinator::Reconcile(Domain& d)
         changed = true;
     }
     if (changed)
+    {
         ++m_topology_epoch;
+    }
 }
 
 // ── The interface ───────────────────────────────────────────────────────────
@@ -468,11 +540,15 @@ void LinkCoordinator::Reconcile(Domain& d)
 bool LinkCoordinator::Environment(Wrapper* owner, retro_link_interface* iface)
 {
     if (!iface || !iface->interface_version)
+    {
         return false;
+    }
     std::lock_guard<std::mutex> lock(m_mutex);
     Console* k = ConsoleFor(owner);
     if (!k)
+    {
         return false;
+    }
 
     // Our own copy of the list, strings included. A shared medium is a hub
     // in the room, cabled like any other wire, so the flag is not passed on.
@@ -485,7 +561,9 @@ bool LinkCoordinator::Environment(Wrapper* owner, retro_link_interface* iface)
         {
             retro_link_port_info info = **e;
             if (!info.protocol_id)
+            {
                 return false;
+            }
             k->strings.emplace_back(info.protocol_id);
             info.protocol_id = k->strings.back().c_str();
             k->strings.emplace_back(info.desc ? info.desc : "");
@@ -494,15 +572,21 @@ bool LinkCoordinator::Environment(Wrapper* owner, retro_link_interface* iface)
             k->infos.push_back(info);
         }
         for (const auto& info : k->infos)
+        {
             k->list.push_back(&info);
+        }
         k->list.push_back(nullptr);
     }
     if (!link_bus_set_ports(k->d->bus, k->c, iface->ports ? k->list.data() : nullptr))
+    {
         return false;
+    }
     link_bus_set_flags(k->d->bus, k->c, iface->flags);
 
     if (iface->interface_version > RETRO_LINK_INTERFACE_VERSION)
+    {
         iface->interface_version = RETRO_LINK_INTERFACE_VERSION;
+    }
     iface->attach = LinkAttachCb;
     iface->detach = LinkDetachCb;
     iface->peers = LinkPeersCb;
@@ -518,37 +602,40 @@ void LinkCoordinator::SetDomain(Wrapper* owner, const void* key)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     for (auto& entry : m_domain_of)
+    {
         if (entry.first == owner)
         {
             entry.second = key;
             return;
         }
+    }
     m_domain_of.emplace_back(owner, key);
 }
 
-retro_link_port_t* LinkCoordinator::Attach(Wrapper* owner, unsigned port, const char* protocol_id,
-                                           uint64_t clock_rate)
+retro_link_port_t* LinkCoordinator::Attach(Wrapper* owner, unsigned port, const char* protocol_id, uint64_t clock_rate)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     Console* k = ConsoleFor(owner);
     if (!k)
+    {
         return nullptr;
+    }
     retro_link_port_t* bp = link_bus_attach(k->d->bus, k->c, port, protocol_id, clock_rate);
     if (!bp)
     {
-        LogError("Link attach refused: port " + std::to_string(port) + ", '" +
-                 (protocol_id ? protocol_id : "") + "', " + std::to_string(clock_rate) + " Hz");
+        LogError("Link attach refused: port " + std::to_string(port) + ", '" + (protocol_id ? protocol_id : "") +
+                 "', " + std::to_string(clock_rate) + " Hz");
         return nullptr;
     }
     Port& p = PortFor(*k, port);
     p.bp = bp;
     p.attached = true;
-    p.placed = false;   // placed at its console's next edge
+    p.placed = false; // placed at its console's next edge
     Reconcile(*k->d);
     ++m_topology_epoch;
     Wake(*k->d, true);
-    Log("Link: console " + std::to_string(k->c) + " attached port " + std::to_string(port) + ", '" +
-        protocol_id + "', " + std::to_string(clock_rate) + " Hz");
+    Log("Link: console " + std::to_string(k->c) + " attached port " + std::to_string(port) + ", '" + protocol_id +
+        "', " + std::to_string(clock_rate) + " Hz");
     return reinterpret_cast<retro_link_port_t*>(static_cast<uintptr_t>(p.id));
 }
 
@@ -557,7 +644,9 @@ void LinkCoordinator::Detach(retro_link_port_t* handle)
     std::lock_guard<std::mutex> lock(m_mutex);
     Port* p = Resolve(handle);
     if (!p || !p->bp)
+    {
         return;
+    }
     link_bus_detach(p->k->d->bus, p->k->c, p->bp);
     p->attached = false;
     ++m_topology_epoch;
@@ -571,12 +660,16 @@ int LinkCoordinator::Peers(retro_link_port_t* handle, unsigned* count)
     if (!p || !p->bp)
     {
         if (count)
+        {
             *count = 0;
+        }
         return -1;
     }
     const int index = link_bus_peers(p->k->d->bus, p->k->c, p->bp, count);
     if (index < 0)
+    {
         return index;
+    }
     SeatOrder(*p);
     return static_cast<unsigned>(index) < p->bus_to_seat.size() ? static_cast<int>(p->bus_to_seat[index]) : index;
 }
@@ -586,16 +679,22 @@ bool LinkCoordinator::Send(retro_link_port_t* handle, uint64_t tick, unsigned to
     std::lock_guard<std::mutex> lock(m_mutex);
     Port* p = Resolve(handle);
     if (!p || !p->bp)
+    {
         return false;
+    }
     if (to != RETRO_LINK_BROADCAST)
     {
         SeatOrder(*p);
         if (to < p->seat_to_bus.size())
+        {
             to = p->seat_to_bus[to];
+        }
     }
     const bool ok = link_bus_send(p->k->d->bus, p->k->c, p->bp, tick, to, buf, len);
     if (ok)
+    {
         ++p->sent;
+    }
     Wake(*p->k->d, false);
     return ok;
 }
@@ -607,7 +706,9 @@ bool LinkCoordinator::Recv(retro_link_port_t* handle, uint64_t* tick, unsigned* 
     if (!p || !p->bp)
     {
         if (len)
+        {
             *len = 0;
+        }
         return false;
     }
     unsigned sender = 0;
@@ -631,7 +732,9 @@ const void* LinkCoordinator::Peek(retro_link_port_t* handle, uint64_t* tick, uns
     if (!p || !p->bp)
     {
         if (len)
+        {
             *len = 0;
+        }
         return nullptr;
     }
     unsigned sender = 0;
@@ -656,7 +759,9 @@ uint64_t LinkCoordinator::Advance(retro_link_port_t* handle, uint64_t local_tick
     retro_link_wait* list = &w;
     AdvanceMulti(&list, 1);
     if (wake_flags)
+    {
         *wake_flags = w.wake_flags;
+    }
     return w.grant;
 }
 
@@ -665,28 +770,34 @@ void LinkCoordinator::AdvanceMulti(retro_link_wait* const* waits, unsigned count
     std::unique_lock<std::mutex> lock(m_mutex);
     Console* k = nullptr;
     for (unsigned i = 0; i < count && !k; ++i)
+    {
         if (Port* p = Resolve(waits[i]->handle))
+        {
             k = p->k;
+        }
+    }
     if (!k)
     {
         // A machine that is going reports its release; any other port that is
         // not attached is unbounded and says nothing.
         bool going = false;
         for (auto& c : m_consoles)
+        {
             going = going || (c->stopping && c->owner == CurrentThreadWrapper());
+        }
         for (unsigned i = 0; i < count; ++i)
         {
             waits[i]->grant = RETRO_LINK_UNBOUNDED;
-            waits[i]->wake_flags = going && waits[i]->wake_flags != RETRO_LINK_WAKE_NONE
-                ? RETRO_LINK_WAKE_DETACHED : RETRO_LINK_WAKE_NONE;
+            waits[i]->wake_flags =
+                going && waits[i]->wake_flags != RETRO_LINK_WAKE_NONE ? RETRO_LINK_WAKE_DETACHED : RETRO_LINK_WAKE_NONE;
         }
         return;
     }
     AdvanceLocked(lock, *k, waits, count);
 }
 
-void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console& k,
-                                    retro_link_wait* const* waits, unsigned count)
+void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console& k, retro_link_wait* const* waits,
+                                    unsigned count)
 {
     // The console's own, sized once: an advance fills their first n entries.
     std::vector<retro_link_wait>& local = k.adv_local;
@@ -719,18 +830,22 @@ void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console&
         ++n;
     }
     if (!n)
+    {
         return;
+    }
     Domain& d = *k.d;
 
     link_bus_publish(d.bus, k.c, list.data(), n);
     Wake(d, false);
     ++m_counters.advance_calls;
     for (unsigned i = 0; i < n; ++i)
+    {
         ++ports[i]->cost.advance_calls;
+    }
 
     const bool measure = MeasureWaits();
     const std::thread::id self = std::this_thread::get_id();
-    k.test_valid = false;   // a new publish: test it afresh
+    k.test_valid = false; // a new publish: test it afresh
     while (!k.stopping && !link_bus_released(d.bus) && BlockedLocked(k, list.data(), n))
     {
         // A co-scheduled member on its cothread hands the thread back to its
@@ -741,7 +856,9 @@ void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console&
             ++m_counters.advance_waits;
             ++m_counters.co_parks;
             for (unsigned i = 0; i < n; ++i)
+            {
                 ++ports[i]->cost.advance_waits;
+            }
             k.co_state = Console::CoState::Parked;
             k.wait_list = list.data();
             k.wait_n = n;
@@ -763,19 +880,25 @@ void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console&
             // further before they park again.
             Console* m = AwaitedLocked(*g, k);
             if (!m)
+            {
                 m = PickLocked(*g, false);
+            }
             if (m)
             {
                 // Diagnostic: a leader's time in its members' frames counts as
                 // its wait, so its own cost is its frame less this.
-                const auto ran_at = measure ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+                const auto ran_at =
+                    measure ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
                 ResumeLocked(lock, *g, *m);
                 if (measure && !k.stopping)
                 {
-                    const uint64_t ran = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                        std::chrono::steady_clock::now() - ran_at).count());
+                    const uint64_t ran = static_cast<uint64_t>(
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - ran_at)
+                            .count());
                     for (unsigned i = 0; i < n; ++i)
+                    {
                         ports[i]->cost.blocked_ns += ran;
+                    }
                 }
                 continue;
             }
@@ -798,13 +921,19 @@ void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console&
                 }
                 XENU_CPU_RELAX();
                 if ((spins & 63) == 63 && std::chrono::steady_clock::now() >= until)
+                {
                     break;
+                }
             }
             lock.lock();
             if (k.stopping)
+            {
                 break;
+            }
             if (moved || m_epoch.load(std::memory_order_acquire) != seen)
+            {
                 continue;
+            }
         }
         // A grouped console parked off its group's thread: its members cannot
         // run until the leader's thread comes back to them. Said once.
@@ -816,13 +945,17 @@ void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console&
         }
         ++m_counters.advance_waits;
         for (unsigned i = 0; i < n; ++i)
+        {
             ++ports[i]->cost.advance_waits;
+        }
         const auto parked_at = measure ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         k.parked = true;
         k.wait_list = list.data();
         k.wait_n = n;
         if (leads)
+        {
             g->leader_waiting = true;
+        }
         // Woken when the advance can be granted, or a leader's member can run.
         // The timeout only re-tests the same condition, so it cannot change a
         // grant, which is a function of what the consoles publish; it keeps a
@@ -834,17 +967,22 @@ void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console&
         {
             g->leader_waiting = false;
             for (Console* m : g->members)
+            {
                 m->test_valid = false;
+            }
         }
         k.parked = false;
         k.wait_list = nullptr;
         k.wait_n = 0;
         if (k.stopping)
+        {
             break;
+        }
         if (measure)
         {
-            const uint64_t slept = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now() - parked_at).count());
+            const uint64_t slept = static_cast<uint64_t>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - parked_at)
+                    .count());
             for (unsigned i = 0; i < n; ++i)
             {
                 Port* p = ports[i];
@@ -860,8 +998,8 @@ void LinkCoordinator::AdvanceLocked(std::unique_lock<std::mutex>& lock, Console&
         for (unsigned i = 0; i < n; ++i)
         {
             waits[from[i]]->grant = RETRO_LINK_UNBOUNDED;
-            waits[from[i]]->wake_flags = waits[from[i]]->wake_flags != RETRO_LINK_WAKE_NONE
-                ? RETRO_LINK_WAKE_DETACHED : RETRO_LINK_WAKE_NONE;
+            waits[from[i]]->wake_flags =
+                waits[from[i]]->wake_flags != RETRO_LINK_WAKE_NONE ? RETRO_LINK_WAKE_DETACHED : RETRO_LINK_WAKE_NONE;
         }
         return;
     }
@@ -885,19 +1023,29 @@ void LinkCoordinator::FrameStartImpl(Wrapper* owner, bool may_wait)
     std::unique_lock<std::mutex> lock(m_mutex);
     Console* k = FindConsole(owner);
     if (!k)
+    {
         return;
+    }
     Domain& d = *k->d;
     // A saver waiting for every console to stand at an edge: wait at this one,
     // a while at most, since a peer of another span may need this console to run.
     // Not on a leader's thread, which the saver needs running.
     if (d.saving && may_wait)
+    {
         k->cv.wait_for(lock, std::chrono::milliseconds(250), [&] { return !d.saving || k->stopping; });
+    }
     if (k->stopping)
+    {
         return;
+    }
     if (link_bus_resume_pending(d.bus, k->c))
+    {
         link_bus_frame_resume(d.bus, k->c);
+    }
     else
+    {
         link_bus_frame_start(d.bus, k->c);
+    }
     k->in_frame = true;
     Wake(d, true);
 }
@@ -907,20 +1055,28 @@ void LinkCoordinator::FrameEnd(Wrapper* owner)
     std::lock_guard<std::mutex> lock(m_mutex);
     Console* k = FindConsole(owner);
     if (!k || !k->in_frame)
+    {
         return;
+    }
     Domain& d = *k->d;
     link_bus_frame_end(d.bus, k->c);
     k->in_frame = false;
     link_bus_step_end(d.bus);
     for (auto& p : m_ports)
+    {
         if (p->k == k && p->bp)
+        {
             p->placed = true;
+        }
+    }
     Reconcile(d);
     // Each port sees its bus change at its own edges.
     ++m_topology_epoch;
     Wake(d, true);
     if (d.saving)
+    {
         d.edge_cv.notify_all();
+    }
 }
 
 // ── Co-scheduling ───────────────────────────────────────────────────────────
@@ -940,10 +1096,16 @@ void LinkCoordinator::SetCoschedEnabled(bool on)
 LinkCoordinator::Console* LinkCoordinator::FindAnyConsole(Wrapper* owner)
 {
     if (Console* k = FindConsole(owner))
+    {
         return k;
+    }
     for (auto& k : m_consoles)
+    {
         if (k->owner == owner && (k->g || k->lead))
+        {
             return k.get();
+        }
+    }
     return nullptr;
 }
 
@@ -955,36 +1117,54 @@ LinkCoordinator::Console* LinkCoordinator::DesiredLeader(Console& k)
 {
     static const bool env = CoschedFromEnv();
     if (!m_cosched || !env || k.stopping)
+    {
         return nullptr;
+    }
     std::vector<Console*> comp{&k};
     for (size_t i = 0; i < comp.size(); ++i)
+    {
         for (auto& p : m_ports)
         {
             if (p->k != comp[i])
+            {
                 continue;
+            }
             for (Port* q : p->applied)
+            {
                 if (!q->k->stopping && std::find(comp.begin(), comp.end(), q->k) == comp.end())
+                {
                     comp.push_back(q->k);
+                }
+            }
         }
+    }
     Console* bound = nullptr;
     Console* lowest = nullptr;
     unsigned offered = 0;
     for (Console* c : comp)
     {
         if (!c->offered)
+        {
             continue;
+        }
         ++offered;
         if (c->affinity == Affinity::Bound)
         {
             if (bound)
+            {
                 return nullptr;
+            }
             bound = c;
         }
         if (!lowest || c->c < lowest->c)
+        {
             lowest = c;
+        }
     }
     if (offered < 2)
+    {
         return nullptr;
+    }
     return bound ? bound : lowest;
 }
 
@@ -992,9 +1172,15 @@ LinkCoordinator::Console* LinkCoordinator::DesiredLeader(Console& k)
 LinkCoordinator::Console* LinkCoordinator::AwaitedLocked(Group& g, Console& k)
 {
     if (k.test_valid)
+    {
         for (Console* m : g.members)
+        {
             if (m->c == k.test_by)
+            {
                 return RunnableLocked(g, *m, false) ? m : nullptr;
+            }
+        }
+    }
     return nullptr;
 }
 
@@ -1008,7 +1194,9 @@ bool LinkCoordinator::BlockedLocked(Console& k, retro_link_wait* const* waits, u
 {
     link_bus_t* bus = k.d->bus;
     if (k.test_valid && k.test_shape == m_shape_epoch && link_bus_changes(bus, k.test_by) == k.test_changes)
+    {
         return true;
+    }
     link_bus_blocker by{};
     const bool blocked = link_bus_blocked_by(bus, k.c, waits, n, &by);
     k.test_valid = blocked && by.peer_console < DOMAIN_CONSOLES;
@@ -1026,8 +1214,9 @@ bool LinkCoordinator::BlockedLocked(Console& k, retro_link_wait* const* waits, u
 bool LinkCoordinator::RunnableLocked(Group& g, Console& m, bool post)
 {
     if (m.co_state == Console::CoState::Parked)
-        return m.stopping || link_bus_released(g.d->bus) || !m.wait_list ||
-               !BlockedLocked(m, m.wait_list, m.wait_n);
+    {
+        return m.stopping || link_bus_released(g.d->bus) || !m.wait_list || !BlockedLocked(m, m.wait_list, m.wait_n);
+    }
     return m.co_state == Console::CoState::Requested && !m.stopping && !g.dissolving && !g.d->saving &&
            (!post || m.admitted != g.step);
 }
@@ -1039,8 +1228,12 @@ bool LinkCoordinator::RunnableLocked(Group& g, Console& m, bool post)
 LinkCoordinator::Console* LinkCoordinator::PickLocked(Group& g, bool post)
 {
     for (Console* m : g.members)
+    {
         if (RunnableLocked(g, *m, post))
+        {
             return m;
+        }
+    }
     return nullptr;
 }
 
@@ -1049,7 +1242,9 @@ void LinkCoordinator::ResumeLocked(std::unique_lock<std::mutex>& lock, Group& g,
     if (m.co_state == Console::CoState::Requested)
     {
         if (!m.co)
+        {
             m.co = Co::Create(CoschedStack(COSCHED_STACK), &LinkCoordinator::CoEntry);
+        }
         if (!m.co)
         {
             LogError("Link: no cothread for a co-scheduled console; it runs on its own thread.");
@@ -1073,7 +1268,9 @@ void LinkCoordinator::ResumeLocked(std::unique_lock<std::mutex>& lock, Group& g,
     lock.lock();
     g.current = nullptr;
     if (m.co_state == Console::CoState::Done)
+    {
         m.cv.notify_all();
+    }
 }
 
 /// Each member's cothread: its frames, one per resume from Requested.
@@ -1081,7 +1278,9 @@ void LinkCoordinator::CoEntry()
 {
     Console* k = static_cast<Console*>(t_co_entry);
     for (;;)
+    {
         Get().CoFrame(*k);
+    }
 }
 
 void LinkCoordinator::CoFrame(Console& k)
@@ -1106,7 +1305,9 @@ void LinkCoordinator::CoFrame(Console& k)
 void LinkCoordinator::HandBackLocked(Group& g)
 {
     if (!g.dissolving)
+    {
         return;
+    }
     for (size_t i = 0; i < g.members.size();)
     {
         Console* m = g.members[i];
@@ -1126,7 +1327,9 @@ void LinkCoordinator::LeaveGroupLocked(Console& m)
 {
     Group* g = m.g;
     if (!g)
+    {
         return;
+    }
     g->members.erase(std::remove(g->members.begin(), g->members.end(), &m), g->members.end());
     m.g = nullptr;
     Co::Delete(m.co);
@@ -1137,10 +1340,16 @@ void LinkCoordinator::LeaveGroupLocked(Console& m)
 bool LinkCoordinator::TryDissolveLocked(Group& g)
 {
     for (Console* m : g.members)
+    {
         if (m->co_state != Console::CoState::Idle && m->co_state != Console::CoState::Done)
+        {
             return false;
+        }
+    }
     while (!g.members.empty())
+    {
         LeaveGroupLocked(*g.members.back());
+    }
     Console* leader = g.leader;
     leader->lead = nullptr;
     Log("Link: console " + std::to_string(leader->c) + " stops leading a co-scheduled group.");
@@ -1165,7 +1374,9 @@ void LinkCoordinator::LeadFrame(std::unique_lock<std::mutex>& lock, Console& k, 
     // Then whatever of theirs can run, so a member's frame is not left waiting
     // a whole frame of the leader's for want of a thread.
     while (Console* m = PickLocked(g, true))
+    {
         ResumeLocked(lock, g, *m);
+    }
     if (g.dissolving)
     {
         HandBackLocked(g);
@@ -1184,39 +1395,54 @@ bool LinkCoordinator::HeldAtPowerOn(Console& k)
     // Places whatever stands at an edge with its ports attached: consoles that
     // all attached before any frame would otherwise wait for one another.
     link_bus_step_end(k.d->bus);
-    Reconcile(*k.d);   // a machine held runs no frame whose edge would do it
+    Reconcile(*k.d); // a machine held runs no frame whose edge would do it
     ++m_shape_epoch;
     for (auto& p : m_ports)
+    {
         if (p->bp && p->k->d == k.d && !p->k->in_frame)
+        {
             p->placed = true;
+        }
+    }
     bool waiting = false;
     for (const auto& l : m_links)
     {
         const Port* mine = l.first->k == &k ? l.first : (l.second->k == &k ? l.second : nullptr);
         if (!mine)
+        {
             continue;
+        }
         const Port* peer = mine == l.first ? l.second : l.first;
         if (!mine->bp)
-            return false;   // k attaches by running
+        {
+            return false; // k attaches by running
+        }
         if (peer->k->stopping)
-            continue;       // gone: nothing to wait for
+        {
+            continue; // gone: nothing to wait for
+        }
         if (!peer->bp || !peer->placed ||
             std::find(mine->applied.begin(), mine->applied.end(), peer) == mine->applied.end())
-            waiting = true;   // not attached, not placed on the timeline, or not cabled yet
+        {
+            waiting = true; // not attached, not placed on the timeline, or not cabled yet
+        }
     }
     if (!waiting)
     {
         if (k.held_calls)
+        {
             Log("Link: console " + std::to_string(k.c) + " starts with its cabled peers, after " +
                 std::to_string(k.held_calls) + " held calls.");
+        }
         return false;
     }
     if (k.held_calls == 0)
+    {
         Log("Link: console " + std::to_string(k.c) + " waits at power-on for a cabled peer.");
+    }
     if (++k.held_calls > POWER_ON_HOLD_LIMIT)
     {
-        LogWarning("Link: console " + std::to_string(k.c) +
-                   " starts without a cabled peer, which never attached.");
+        LogWarning("Link: console " + std::to_string(k.c) + " starts without a cabled peer, which never attached.");
         return false;
     }
     return true;
@@ -1245,14 +1471,18 @@ bool LinkCoordinator::RunFrame(Wrapper* owner, RunFn run, void* user, Affinity a
         if (k->lead)
         {
             if (want != k)
+            {
                 k->lead->dissolving = true;
+            }
             LeadFrame(lock, *k, run, user);
             return true;
         }
 
         // A member stands at an edge here: it may leave, or join, now.
         if (k->g && (want != k->g->leader || k->g->dissolving))
+        {
             LeaveGroupLocked(*k);
+        }
         if (!k->g && want == k)
         {
             m_groups.push_back(std::make_unique<Group>());
@@ -1306,7 +1536,9 @@ bool LinkCoordinator::RunFrame(Wrapper* owner, RunFn run, void* user, Affinity a
                     return true;
                 }
                 if (k->co_state == Console::CoState::Idle)
-                    break;   // handed back: run it here
+                {
+                    break; // handed back: run it here
+                }
             }
         }
     }
@@ -1331,7 +1563,9 @@ void LinkCoordinator::LeaveCosched(Wrapper* owner)
     {
         Console& k = *e;
         if (k.owner != owner)
+        {
             continue;
+        }
         if (k.g && k.co_state != Console::CoState::Running && k.co_state != Console::CoState::Parked)
         {
             k.co_state = Console::CoState::Idle;
@@ -1346,7 +1580,9 @@ void LinkCoordinator::LeaveCosched(Wrapper* owner)
             {
                 HandBackLocked(*g);
                 if (TryDissolveLocked(*g))
+                {
                     break;
+                }
                 if (Console* m = PickLocked(*g, false))
                 {
                     ResumeLocked(lock, *g, *m);
@@ -1356,7 +1592,9 @@ void LinkCoordinator::LeaveCosched(Wrapper* owner)
                 k.cv.wait_for(lock, std::chrono::milliseconds(2));
                 g->leader_waiting = false;
                 for (Console* m : g->members)
+                {
                     m->test_valid = false;
+                }
             }
         }
     }
@@ -1377,14 +1615,18 @@ void LinkCoordinator::DropOwner(Wrapper* owner)
     std::lock_guard<std::mutex> lock(m_mutex);
     Console* k = FindConsole(owner);
     if (!k)
+    {
         return;
+    }
     Domain& d = *k->d;
     ForgetLocked(*k);
     Reconcile(d);
     ++m_topology_epoch;
     Wake(d, true);
     if (d.saving)
+    {
         d.edge_cv.notify_all();
+    }
 }
 
 void LinkCoordinator::ForgetLocked(Console& k)
@@ -1393,7 +1635,9 @@ void LinkCoordinator::ForgetLocked(Console& k)
     for (auto& p : m_ports)
     {
         if (p->k != &k || (!p->cost.advance_calls))
+        {
             continue;
+        }
         Log("Link: console " + std::to_string(k.c) + " port " + std::to_string(p->port) + ": " +
             std::to_string(p->cost.advance_calls) + " advances, " + std::to_string(p->cost.advance_waits) +
             " parked, worst " + std::to_string(static_cast<double>(p->cost.worst_block_ns) / 1e6) + " ms");
@@ -1412,23 +1656,32 @@ void LinkCoordinator::ForgetLocked(Console& k)
     d.slots[k.c] = nullptr;
 
     for (auto& p : m_ports)
+    {
         if (p->k == &k && !p->applied.empty() &&
             std::find(d.leftover.begin(), d.leftover.end(), std::make_pair(k.c, p->port)) == d.leftover.end())
+        {
             d.leftover.emplace_back(k.c, p->port);
+        }
+    }
     for (auto& p : m_ports)
+    {
         for (auto& q : m_ports)
+        {
             if (q->k == &k)
+            {
                 p->applied.erase(std::remove(p->applied.begin(), p->applied.end(), q.get()), p->applied.end());
-    m_links.erase(std::remove_if(m_links.begin(), m_links.end(),
-                                 [&k](const std::pair<Port*, Port*>& l)
+            }
+        }
+    }
+    m_links.erase(std::remove_if(m_links.begin(), m_links.end(), [&k](const std::pair<Port*, Port*>& l)
                                  { return l.first->k == &k || l.second->k == &k; }),
                   m_links.end());
-    m_ports.erase(std::remove_if(m_ports.begin(), m_ports.end(),
-                                 [&k](const std::unique_ptr<Port>& p) { return p->k == &k; }),
-                  m_ports.end());
-    m_sink_clocks.erase(std::remove_if(m_sink_clocks.begin(), m_sink_clocks.end(),
-                                       [&k](const auto& e) { return e.first == k.owner; }),
-                        m_sink_clocks.end());
+    m_ports.erase(
+        std::remove_if(m_ports.begin(), m_ports.end(), [&k](const std::unique_ptr<Port>& p) { return p->k == &k; }),
+        m_ports.end());
+    m_sink_clocks.erase(
+        std::remove_if(m_sink_clocks.begin(), m_sink_clocks.end(), [&k](const auto& e) { return e.first == k.owner; }),
+        m_sink_clocks.end());
 }
 
 // ── The room's cables ───────────────────────────────────────────────────────
@@ -1444,12 +1697,18 @@ bool LinkCoordinator::Connect(Wrapper* a, unsigned port_a, Wrapper* b, unsigned 
     Console* ka = ConsoleFor(a);
     Console* kb = ConsoleFor(b);
     if (!ka || !kb || ka->d != kb->d)
+    {
         return false;
+    }
     Port& pa = PortFor(*ka, port_a);
     Port& pb = PortFor(*kb, port_b);
     for (const auto& l : m_links)
+    {
         if ((l.first == &pa && l.second == &pb) || (l.first == &pb && l.second == &pa))
+        {
             return true;
+        }
+    }
     m_links.emplace_back(&pa, &pb);
     Reconcile(*ka->d);
     ++m_topology_epoch;
@@ -1466,7 +1725,9 @@ bool LinkCoordinator::ConnectGroup(const std::vector<std::pair<Wrapper*, unsigne
     {
         Console* k = entry.first ? ConsoleFor(entry.first) : nullptr;
         if (!k)
+        {
             continue;
+        }
         if (d && k->d != d)
         {
             LogError("ConnectGroup: machines of different netplay groups.");
@@ -1475,10 +1736,14 @@ bool LinkCoordinator::ConnectGroup(const std::vector<std::pair<Wrapper*, unsigne
         d = k->d;
         Port& p = PortFor(*k, entry.second);
         if (std::find(group.begin(), group.end(), &p) == group.end())
+        {
             group.push_back(&p);
+        }
     }
     if (!d)
+    {
         return false;
+    }
 
     auto cut = [this](Port* p)
     {
@@ -1490,7 +1755,9 @@ bool LinkCoordinator::ConnectGroup(const std::vector<std::pair<Wrapper*, unsigne
     if (group.size() < 2)
     {
         for (Port* p : group)
+        {
             cut(p);
+        }
         Reconcile(*d);
         ++m_topology_epoch;
         Wake(*d, true);
@@ -1499,11 +1766,17 @@ bool LinkCoordinator::ConnectGroup(const std::vector<std::pair<Wrapper*, unsigne
 
     // Stated as a set: whatever these were on before, they are on this now.
     for (Port* p : group)
+    {
         cut(p);
+    }
     for (size_t i = 1; i < group.size(); ++i)
+    {
         m_links.emplace_back(group.front(), group[i]);
+    }
     for (size_t i = 0; i < group.size(); ++i)
+    {
         group[i]->seat = static_cast<int>(i);
+    }
     Reconcile(*d);
     ++m_topology_epoch;
     Wake(*d, true);
@@ -1515,7 +1788,9 @@ void LinkCoordinator::Disconnect(Wrapper* owner, unsigned port)
     std::lock_guard<std::mutex> lock(m_mutex);
     Port* p = FindPort(owner, port);
     if (!p)
+    {
         return;
+    }
     m_links.erase(std::remove_if(m_links.begin(), m_links.end(),
                                  [p](const std::pair<Port*, Port*>& l) { return l.first == p || l.second == p; }),
                   m_links.end());
@@ -1542,7 +1817,9 @@ bool LinkCoordinator::SaveLocked(Domain& d, std::vector<uint8_t>& out)
 bool LinkCoordinator::LoadLocked(Domain& d, const std::vector<uint8_t>& in)
 {
     if (in.empty() || !link_bus_load(d.bus, in.data(), in.size()))
+    {
         return false;
+    }
     ++m_topology_epoch;
     Wake(d, true);
     return true;
@@ -1553,7 +1830,9 @@ bool LinkCoordinator::SaveDomainOf(Wrapper* owner, std::vector<uint8_t>& out, un
     std::unique_lock<std::mutex> lock(m_mutex);
     Console* k = FindConsole(owner);
     if (!k)
+    {
         return false;
+    }
     Domain& d = *k->d;
     if (wait_ms && !AllAtEdge(d))
     {
@@ -1561,8 +1840,12 @@ bool LinkCoordinator::SaveDomainOf(Wrapper* owner, std::vector<uint8_t>& out, un
         d.edge_cv.wait_for(lock, std::chrono::milliseconds(wait_ms), [&] { return AllAtEdge(d); });
         d.saving = false;
         for (Console* c : d.slots)
+        {
             if (c)
+            {
                 c->cv.notify_all();
+            }
+        }
     }
     return AllAtEdge(d) && SaveLocked(d, out);
 }
@@ -1578,8 +1861,12 @@ bool LinkCoordinator::SaveDomain(const void* key, std::vector<uint8_t>& out)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     for (auto& d : m_domains)
+    {
         if (d->key == key)
+        {
             return AllAtEdge(*d) && SaveLocked(*d, out);
+        }
+    }
     out.clear();
     return false;
 }
@@ -1588,8 +1875,12 @@ bool LinkCoordinator::LoadDomain(const void* key, const std::vector<uint8_t>& in
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     for (auto& d : m_domains)
+    {
         if (d->key == key)
+        {
             return AllAtEdge(*d) && LoadLocked(*d, in);
+        }
+    }
     return false;
 }
 
@@ -1602,12 +1893,16 @@ int LinkCoordinator::PeersFor(Wrapper* owner, unsigned port, unsigned* count)
     if (!p || !p->bp)
     {
         if (count)
+        {
             *count = 0;
+        }
         return -1;
     }
     const int index = link_bus_peers(p->k->d->bus, p->k->c, p->bp, count);
     if (index < 0)
+    {
         return index;
+    }
     SeatOrder(*p);
     return static_cast<unsigned>(index) < p->bus_to_seat.size() ? static_cast<int>(p->bus_to_seat[index]) : index;
 }
@@ -1631,7 +1926,9 @@ bool LinkCoordinator::CostFor(Wrapper* owner, unsigned port, Cost& out)
     std::lock_guard<std::mutex> lock(m_mutex);
     Port* p = FindPort(owner, port);
     if (!p)
+    {
         return false;
+    }
     out = p->cost;
     return true;
 }
@@ -1639,15 +1936,19 @@ bool LinkCoordinator::CostFor(Wrapper* owner, unsigned port, Cost& out)
 void LinkCoordinator::SetSinkClock(Wrapper* owner, std::shared_ptr<SinkClock> clock)
 {
     if (!owner)
+    {
         return;
+    }
     std::lock_guard<std::mutex> lock(m_mutex);
     for (auto& entry : m_sink_clocks)
+    {
         if (entry.first == owner)
         {
             entry.second = std::move(clock);
             ++m_topology_epoch;
             return;
         }
+    }
     m_sink_clocks.emplace_back(owner, std::move(clock));
     ++m_topology_epoch;
 }
@@ -1658,23 +1959,33 @@ void LinkCoordinator::BusSinkClocks(Wrapper* owner, std::vector<std::shared_ptr<
     std::lock_guard<std::mutex> lock(m_mutex);
     Console* k = FindConsole(owner);
     if (!k)
+    {
         return;
+    }
     unsigned consoles[LINK_BUS_MAX_BUS_PORTS];
     for (auto& p : m_ports)
     {
         if (p->k != k || !p->bp)
+        {
             continue;
+        }
         const unsigned n = std::min<unsigned>(
             link_bus_view_ports(k->d->bus, p->bp, consoles, nullptr, LINK_BUS_MAX_BUS_PORTS), LINK_BUS_MAX_BUS_PORTS);
         for (unsigned i = 0; i < n; ++i)
         {
             Console* peer = k->d->slots[consoles[i]];
             if (!peer || peer == k)
+            {
                 continue;
+            }
             for (const auto& entry : m_sink_clocks)
+            {
                 if (entry.first == peer->owner && entry.second &&
                     std::find(out.begin(), out.end(), entry.second) == out.end())
+                {
                     out.push_back(entry.second);
+                }
+            }
         }
     }
 }
@@ -1702,7 +2013,9 @@ link_bus_counts LinkCoordinator::BusCounts(Wrapper* owner)
     std::lock_guard<std::mutex> lock(m_mutex);
     link_bus_counts counts{};
     if (Console* k = FindConsole(owner))
+    {
         link_bus_get_counts(k->d->bus, &counts);
+    }
     return counts;
 }
 }

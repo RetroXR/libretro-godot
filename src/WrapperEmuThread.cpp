@@ -42,7 +42,9 @@ void Wrapper::StopEmulationThread(bool blocking)
     // A cabled rollback group stops at every frame edge for all of its members;
     // one that has gone must let the others out rather than hold them there.
     if (m_np_group)
+    {
         m_np_group->Break("a linked machine stopped");
+    }
     m_condition_variable.notify_all(); // wake emulation thread if blocked on InitAudio CV wait
     m_np_cv.notify_all();              // wake emulation thread if blocked on the netplay input gate
     // Same reason: an emulation thread parked on the link barrier is waiting
@@ -52,17 +54,23 @@ void Wrapper::StopEmulationThread(bool blocking)
     m_stopping = true;
 
     if (!blocking)
-        return;   // _process() joins + finishes the teardown once the thread exits
+    {
+        return; // _process() joins + finishes the teardown once the thread exits
+    }
 
     if (m_thread.joinable())
+    {
         m_thread.join();
+    }
     FinishTeardown();
 }
 
 void Wrapper::FinishTeardown()
 {
     if (!m_core)
-        return;   // already torn down
+    {
+        return; // already torn down
+    }
     m_stopping = false;
     m_thread_exited = false;
 
@@ -70,7 +78,9 @@ void Wrapper::FinishTeardown()
     // ReadMemory would follow them into freed pages. Hands the session back so the
     // next cabinet powered on can claim it.
     if (RetroAchievements* ra = RetroAchievements::GetSingleton())
+    {
         ra->ReleaseSession(this);
+    }
 
     // Set the thread-local pointer on the main thread so that handler DeInit
     // calls (which call GetCurrentThreadWrapper()) can find the right instance.
@@ -99,9 +109,13 @@ void Wrapper::FinishTeardown()
     // Discard commands the dying thread left queued; they must not execute
     // against the next content run's handlers.
     std::unique_ptr<ThreadCommand> stale;
-    while (m_main_thread_commands_queue.try_dequeue(stale)) {}
+    while (m_main_thread_commands_queue.try_dequeue(stale))
+    {
+    }
     std::unique_ptr<EmuThreadCommand> stale_emu;
-    while (m_emu_thread_commands_queue.try_dequeue(stale_emu)) {}
+    while (m_emu_thread_commands_queue.try_dequeue(stale_emu))
+    {
+    }
 }
 
 void Wrapper::EmulationThreadLoop()
@@ -121,75 +135,80 @@ void Wrapper::EmulationThreadLoop()
     bool game_loaded = false;
     bool context_initialized = false;
     bool sram_active = false;
-    ScopeExit lifecycle_cleanup([&]()
-    {
-        // Answer whatever is still queued before tearing anything down. Callers
-        // of RequestSaveState/RequestLoadState/RequestDiskInfo are waiting on a
-        // signal, and a core that failed to load — or one being stopped — leaves
-        // no other thread that will ever reply to them.
-        //
-        // Clear the flags FIRST so nothing new is accepted, then drain. The gap
-        // between a guard passing and the enqueue landing is not closed by this
-        // and cannot be without a lock on the hot path; a caller still needs its
-        // own timeout for that window.
-        m_running = false;
-        m_starting = false;
+    ScopeExit lifecycle_cleanup(
+        [&]()
         {
-            std::unique_ptr<EmuThreadCommand> orphan;
-            while (m_emu_thread_commands_queue.try_dequeue(orphan))
-                orphan->Abandon(*this);
-        }
-
-        // A machine leading co-scheduled frames runs each one it holds to its
-        // end, on this thread, before anything here is torn down.
-        LinkCoordinator::Get().LeaveCosched(this);
-
-        // Every successful libretro lifecycle call has a matching teardown,
-        // including failures before the frame loop begins.
-        if (game_loaded)
-        {
-            // Braced to say what it already does. FlushPackIfDirty was never
-            // inside this `if` -- there were no braces -- and it is left outside
-            // rather than quietly brought in: it guards itself on an empty pack
-            // path, so the behaviour is unchanged and this is only the
-            // indentation catching up with the code.
-            if (sram_active)
+            // Answer whatever is still queued before tearing anything down. Callers
+            // of RequestSaveState/RequestLoadState/RequestDiskInfo are waiting on a
+            // signal, and a core that failed to load — or one being stopped — leaves
+            // no other thread that will ever reply to them.
+            //
+            // Clear the flags FIRST so nothing new is accepted, then drain. The gap
+            // between a guard passing and the enqueue landing is not closed by this
+            // and cannot be without a lock on the hot path; a caller still needs its
+            // own timeout for that window.
+            m_running = false;
+            m_starting = false;
             {
-                FlushSramIfDirty(true);
-                FlushSramBIfDirty(true);
-                FlushRtcIfDirty(true);
-                FlushSramRegionsIfDirty(true);
-                m_save_regions.FlushAll(true);
+                std::unique_ptr<EmuThreadCommand> orphan;
+                while (m_emu_thread_commands_queue.try_dequeue(orphan))
+                {
+                    orphan->Abandon(*this);
+                }
             }
-            // The next run reads every region's file again.
-            m_save_regions.Unload();
-            FlushPackIfDirty(true);
-            m_sram_pending = godot::PackedByteArray();
-            if (context_initialized)
-                m_video_handler->NotifyContextDestroy();
-            m_camera_handler->NotifyDeinitialized();
-            // Each call announced BEFORE it is made: a core that will not unwind
-            // (Dolphin is one) hangs inside it, and the last line says which.
-            Log("Teardown: retro_unload_game...");
-            m_core->retro_unload_game();
-            LinkCoordinator::Get().DropOwner(this);
-            Log("Teardown: retro_unload_game returned");
-        }
-        if (core_initialized)
-        {
-            Log("Teardown: retro_deinit...");
-            m_core->retro_deinit();
-            Log("Teardown: retro_deinit returned");
-        }
 
-        // After the last call the core can make, and on every path here, a load
-        // that failed included: a core stops its camera while it unloads, and
-        // from this line on nothing holds a pointer into it.
-        m_camera_handler->Detach();
+            // A machine leading co-scheduled frames runs each one it holds to its
+            // end, on this thread, before anything here is torn down.
+            LinkCoordinator::Get().LeaveCosched(this);
 
-        SetCurrentThreadWrapper(nullptr);
-        Log("Libretro thread stopped.");
-    });
+            // Every successful libretro lifecycle call has a matching teardown,
+            // including failures before the frame loop begins.
+            if (game_loaded)
+            {
+                // Braced to say what it already does. FlushPackIfDirty was never
+                // inside this `if` -- there were no braces -- and it is left outside
+                // rather than quietly brought in: it guards itself on an empty pack
+                // path, so the behaviour is unchanged and this is only the
+                // indentation catching up with the code.
+                if (sram_active)
+                {
+                    FlushSramIfDirty(true);
+                    FlushSramBIfDirty(true);
+                    FlushRtcIfDirty(true);
+                    FlushSramRegionsIfDirty(true);
+                    m_save_regions.FlushAll(true);
+                }
+                // The next run reads every region's file again.
+                m_save_regions.Unload();
+                FlushPackIfDirty(true);
+                m_sram_pending = godot::PackedByteArray();
+                if (context_initialized)
+                {
+                    m_video_handler->NotifyContextDestroy();
+                }
+                m_camera_handler->NotifyDeinitialized();
+                // Each call announced BEFORE it is made: a core that will not unwind
+                // (Dolphin is one) hangs inside it, and the last line says which.
+                Log("Teardown: retro_unload_game...");
+                m_core->retro_unload_game();
+                LinkCoordinator::Get().DropOwner(this);
+                Log("Teardown: retro_unload_game returned");
+            }
+            if (core_initialized)
+            {
+                Log("Teardown: retro_deinit...");
+                m_core->retro_deinit();
+                Log("Teardown: retro_deinit returned");
+            }
+
+            // After the last call the core can make, and on every path here, a load
+            // that failed included: a core stops its camera while it unloads, and
+            // from this line on nothing holds a pointer into it.
+            m_camera_handler->Detach();
+
+            SetCurrentThreadWrapper(nullptr);
+            Log("Libretro thread stopped.");
+        });
 
     if (!m_core->Load(m_trampolines.get()))
     {
@@ -231,8 +250,8 @@ void Wrapper::EmulationThreadLoop()
         // it would fault. Hard stop rather than a best effort.
         if (m_subsystem_paths.size() != subsystem->roms.size())
         {
-            LogError("Subsystem '" + m_subsystem_ident + "' expects " + std::to_string(subsystem->roms.size())
-                     + " file(s) but " + std::to_string(m_subsystem_paths.size()) + " were given.");
+            LogError("Subsystem '" + m_subsystem_ident + "' expects " + std::to_string(subsystem->roms.size()) +
+                     " file(s) but " + std::to_string(m_subsystem_paths.size()) + " were given.");
             NotifyContentLoadFailed("The wrong number of files was given for this system.");
             return;
         }
@@ -266,8 +285,8 @@ void Wrapper::EmulationThreadLoop()
                 // with nothing in one of its bays. A required one is not.
                 if (rom.required)
                 {
-                    LogError("Subsystem '" + m_subsystem_ident + "' rom " + std::to_string(i)
-                             + " (" + rom.desc + ") is required but no file was given.");
+                    LogError("Subsystem '" + m_subsystem_ident + "' rom " + std::to_string(i) + " (" + rom.desc +
+                             ") is required but no file was given.");
                     NotifyContentLoadFailed("A required file for this system is missing.");
                     return;
                 }
@@ -278,7 +297,8 @@ void Wrapper::EmulationThreadLoop()
             const Xenu::FileState state = Xenu::CheckReadableFile(Xenu::PathFromUtf8(path), &why);
             if (state == Xenu::FileState::Unreadable)
             {
-                LogError("Subsystem file cannot be read (rom " + std::to_string(i) + ", " + rom.desc + ", " + why + "): " + path);
+                LogError("Subsystem file cannot be read (rom " + std::to_string(i) + ", " + rom.desc + ", " + why +
+                         "): " + path);
                 NotifyContentLoadFailed("One of the files for this system is there but cannot be read.");
                 return;
             }
@@ -316,9 +336,9 @@ void Wrapper::EmulationThreadLoop()
 
             if (game_size > MAX_GAME_BUFFER_BYTES - total_buffered)
             {
-                LogError("Subsystem content needs " + std::to_string((total_buffered + game_size) / (1024 * 1024))
-                         + " MB in memory (limit " + std::to_string(MAX_GAME_BUFFER_BYTES / (1024 * 1024))
-                         + " MB), at " + path);
+                LogError("Subsystem content needs " + std::to_string((total_buffered + game_size) / (1024 * 1024)) +
+                         " MB in memory (limit " + std::to_string(MAX_GAME_BUFFER_BYTES / (1024 * 1024)) + " MB), at " +
+                         path);
                 NotifyContentLoadFailed("These files are too large for this core to load.");
                 return;
             }
@@ -337,8 +357,8 @@ void Wrapper::EmulationThreadLoop()
             game_infos[i].size = game_size;
         }
 
-        Log("Loading subsystem '" + m_subsystem_ident + "' (id=" + std::to_string(subsystem->id) + ") with "
-            + std::to_string(rom_count) + " file(s).");
+        Log("Loading subsystem '" + m_subsystem_ident + "' (id=" + std::to_string(subsystem->id) + ") with " +
+            std::to_string(rom_count) + " file(s).");
 
         if (!m_core->retro_load_game_special(subsystem->id, game_infos.data(), rom_count))
         {
@@ -460,7 +480,9 @@ void Wrapper::EmulationThreadLoop()
             const std::string why = m_log_handler ? m_log_handler->RecentErrors() : std::string();
             std::string message = "This core refused the game.";
             if (!why.empty())
+            {
                 message += "\n" + why;
+            }
             NotifyContentLoadFailed(message.c_str());
             return;
         }
@@ -494,9 +516,10 @@ void Wrapper::EmulationThreadLoop()
             // that already assumed it. This loop only carries ports the frontend
             // explicitly set, so it is not a blanket announce over every port.
             if (device == RETRO_DEVICE_NONE)
+            {
                 continue;
-            Log("Applying pre-start port device: port=" + std::to_string(port)
-                + " device=" + std::to_string(device));
+            }
+            Log("Applying pre-start port device: port=" + std::to_string(port) + " device=" + std::to_string(device));
             m_input_handler->SetPortDevice(port, device);
             m_core->retro_set_controller_port_device(port, device);
         }
@@ -506,7 +529,8 @@ void Wrapper::EmulationThreadLoop()
     m_core->retro_get_system_av_info(&m_system_av_info);
     m_video_handler->SetGeometry(&m_system_av_info.geometry);
 
-    Log("FPS: " + std::to_string(m_system_av_info.timing.fps) + " Sample Rate: " + std::to_string(m_system_av_info.timing.sample_rate));
+    Log("FPS: " + std::to_string(m_system_av_info.timing.fps) +
+        " Sample Rate: " + std::to_string(m_system_av_info.timing.sample_rate));
 
     // Size the hardware render target by the core's BASE geometry, not its max.
     //
@@ -533,7 +557,9 @@ void Wrapper::EmulationThreadLoop()
     context_initialized = true;
 
     if (m_stop_requested)
+    {
         return;
+    }
 
     // Running before not-starting, never the other way round: a request landing
     // between the two must see one of them true or it is refused.
@@ -543,10 +569,13 @@ void Wrapper::EmulationThreadLoop()
     {
         std::unique_lock<std::mutex> lock(m_mutex);
         m_mutex_done = false;
-        m_main_thread_commands_queue.enqueue(std::make_unique<ThreadCommandInitAudio>(this, 0.1f, m_system_av_info.timing.sample_rate));
-        m_condition_variable.wait(lock, [&]{ return m_mutex_done || m_stop_requested.load(); });
+        m_main_thread_commands_queue.enqueue(
+            std::make_unique<ThreadCommandInitAudio>(this, 0.1f, m_system_av_info.timing.sample_rate));
+        m_condition_variable.wait(lock, [&] { return m_mutex_done || m_stop_requested.load(); });
         if (m_stop_requested)
+        {
             return;
+        }
     }
 
     // Achievements. Deferred to here rather than straight after retro_load_game so
@@ -564,9 +593,12 @@ void Wrapper::EmulationThreadLoop()
         // itself, which is the same arrangement disc cores already use.
         const bool subsystem_run = !m_subsystem_ident.empty();
         if (ra->HoldsSession(this))
-            ra->BeginLoadGame(this, m_game_path,
+        {
+            ra->BeginLoadGame(
+                this, m_game_path,
                 !subsystem_run && !m_core->GetNeedFullpath() && !m_game_buffer.empty() ? m_game_buffer.data() : nullptr,
                 !subsystem_run && !m_core->GetNeedFullpath() ? m_game_buffer.size() : 0);
+        }
     }
 
     double frame_duration_ms = 1000.0 / m_system_av_info.timing.fps;
@@ -670,34 +702,37 @@ void Wrapper::EmulationThreadLoop()
     m_np_rollback_count.store(0, std::memory_order_relaxed);
 
     if (Libretro* node = LiveLibretroNode())
+    {
         node->NotifyOptionsReady();
+    }
 
     while (m_running)
     {
         if (!m_running)
+        {
             break;
+        }
 
         // Drain main→emu commands (savestates, etc.) strictly between frames
         // so they never re-enter the core mid-retro_run.
         {
             std::unique_ptr<EmuThreadCommand> emu_command;
             while (m_emu_thread_commands_queue.try_dequeue(emu_command))
+            {
                 emu_command->Execute(*this);
+            }
         }
 
-        const uint64_t current_timing_revision =
-            m_timing_revision.load(std::memory_order_acquire);
+        const uint64_t current_timing_revision = m_timing_revision.load(std::memory_order_acquire);
         if (current_timing_revision != timing_revision)
         {
             timing_revision = current_timing_revision;
-            frame_duration_ms = 1000.0 /
-                m_declared_fps.load(std::memory_order_relaxed);
+            frame_duration_ms = 1000.0 / m_declared_fps.load(std::memory_order_relaxed);
             accumulator = std::min(accumulator, frame_duration_ms * 4.0);
             const auto timing_now = std::chrono::steady_clock::now();
             last_time = timing_now;
-            next_call_due = timing_now +
-                std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                    std::chrono::duration<double, std::milli>(frame_duration_ms));
+            next_call_due = timing_now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                             std::chrono::duration<double, std::milli>(frame_duration_ms));
         }
 
         // The savestate size, once the core has actually produced a frame.
@@ -711,7 +746,9 @@ void Wrapper::EmulationThreadLoop()
         // the new core had run anything -- which is a segfault in Dolphin, not a
         // wrong number. See m_core_ran_frame.
         if (!m_core_serialize_size_published && m_core_ran_frame)
+        {
             PublishCoreSerializeSize();
+        }
 
         // A pak pushed into a controller mid-game binds on the next frame, not
         // at the next flush tick: the check is one atomic read when nothing
@@ -768,12 +805,10 @@ void Wrapper::EmulationThreadLoop()
             static const bool unthrottled = std::getenv("XENU_UNTHROTTLED") != nullptr;
 
             // Ceiling. Never call the core faster than it asked to be called.
-            const double until_due =
-                std::chrono::duration<double, std::milli>(next_call_due - now).count();
+            const double until_due = std::chrono::duration<double, std::milli>(next_call_due - now).count();
             if (until_due > SLEEP_MARGIN_MS && !unthrottled)
             {
-                std::this_thread::sleep_for(
-                    std::chrono::duration<double, std::milli>(until_due - SLEEP_MARGIN_MS));
+                std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(until_due - SLEEP_MARGIN_MS));
                 continue;
             }
 
@@ -793,23 +828,23 @@ void Wrapper::EmulationThreadLoop()
             }
             double brake_ms = unthrottled ? 0.0 : m_audio_handler->MsUntilBusWantsFrames(bus_sinks);
             if (brake_ms > MAX_BRAKE_WAIT_MS)
+            {
                 brake_ms = MAX_BRAKE_WAIT_MS;
+            }
             m_audio_handler->SetLastBrakeMs(brake_ms);
             if (brake_ms <= SLEEP_MARGIN_MS)
             {
                 // The sink wants audio: it is draining, so it is still a clock.
                 last_sink_want = now;
             }
-            else if (std::chrono::duration<double, std::milli>(now - last_sink_want).count()
-                     < SINK_SILENCE_LIMIT_MS)
+            else if (std::chrono::duration<double, std::milli>(now - last_sink_want).count() < SINK_SILENCE_LIMIT_MS)
             {
-                std::this_thread::sleep_for(
-                    std::chrono::duration<double, std::milli>(brake_ms - SLEEP_MARGIN_MS));
+                std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(brake_ms - SLEEP_MARGIN_MS));
                 // What the sleep really cost, oversleep included: see GetPacingStats.
-                m_brake_sleep_ns.fetch_add(static_cast<uint64_t>(
-                    std::chrono::duration_cast<std::chrono::nanoseconds>(
-                        std::chrono::steady_clock::now() - now).count()),
-                    std::memory_order_relaxed);
+                m_brake_sleep_ns.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                                                     std::chrono::steady_clock::now() - now)
+                                                                     .count()),
+                                           std::memory_order_relaxed);
                 continue;
             }
 
@@ -823,8 +858,8 @@ void Wrapper::EmulationThreadLoop()
             // core holds a render context stays on its own thread.
             const bool ran = LinkCoordinator::Get().RunFrame(
                 this, [](void* user) { static_cast<Wrapper*>(user)->m_core->retro_run(); }, this,
-                m_video_handler->GetHwContextType() == RETRO_HW_CONTEXT_NONE
-                    ? LinkCoordinator::Affinity::Free : LinkCoordinator::Affinity::Bound);
+                m_video_handler->GetHwContextType() == RETRO_HW_CONTEXT_NONE ? LinkCoordinator::Affinity::Free
+                                                                             : LinkCoordinator::Affinity::Bound);
             if (!ran)
             {
                 // Held at power-on for a cabled peer: no frame ran, so none is
@@ -834,13 +869,17 @@ void Wrapper::EmulationThreadLoop()
             }
             {
                 const uint64_t run_ns = static_cast<uint64_t>(
-                    std::chrono::duration_cast<std::chrono::nanoseconds>(
-                        std::chrono::steady_clock::now() - run_began).count());
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - run_began)
+                        .count());
                 m_run_ns.fetch_add(run_ns, std::memory_order_relaxed);
                 if (run_ns > m_run_worst_ns.load(std::memory_order_relaxed))
+                {
                     m_run_worst_ns.store(run_ns, std::memory_order_relaxed);
+                }
                 if (run_ns > m_core_debug_worst_ns.load(std::memory_order_relaxed))
+                {
                     m_core_debug_worst_ns.store(run_ns, std::memory_order_relaxed);
+                }
             }
             m_core_ran_frame = true;
             m_frame_counter.fetch_add(1, std::memory_order_relaxed);
@@ -848,13 +887,17 @@ void Wrapper::EmulationThreadLoop()
             // into the core), and here because most of what it reads is this
             // thread's to read.
             if (std::chrono::steady_clock::now() - m_core_debug_at > std::chrono::seconds(1))
+            {
                 RefreshCoreDebug();
+            }
 
             // Achievements. Emulation thread, strictly after the frame the core
             // just produced, and only ever on a frame that is final; the rollback
             // paths deliberately do not call this (see NetplayRollbackIteration).
             if (RetroAchievements* ra = RetroAchievements::GetSingleton())
+            {
                 ra->DoFrame(this);
+            }
 
             // Charge the ceiling one frame. A call that overran its slot must not
             // earn catch-up calls, so the arrears are floored a few frames back
@@ -862,7 +905,9 @@ void Wrapper::EmulationThreadLoop()
             next_call_due += frame_dur;
             const auto arrears_floor = std::chrono::steady_clock::now() - frame_dur * 4;
             if (next_call_due < arrears_floor)
+            {
                 next_call_due = arrears_floor;
+            }
             continue;
         }
 
@@ -872,29 +917,41 @@ void Wrapper::EmulationThreadLoop()
             // A machine on a cable rewinds with every other machine on it, or
             // not at all: see NetplayGroupIteration.
             if (m_np_group)
+            {
                 NetplayGroupIteration(frame_duration_ms, accumulator);
+            }
             else
+            {
                 NetplayRollbackIteration(frame_duration_ms, accumulator);
+            }
             continue;
         }
 
         // ── Netplay lockstep: run frame N only once its inputs arrived ──────
         if (accumulator < frame_duration_ms)
+        {
             continue;
+        }
         // Cap catch-up debt after stalls to a few frames.
         if (accumulator > frame_duration_ms * 4.0)
+        {
             accumulator = frame_duration_ms * 4.0;
+        }
 
         NpFrame frame_inputs{};
         {
             std::unique_lock<std::mutex> lock(m_np_mutex);
             int64_t frame = m_frame_counter.load(std::memory_order_relaxed);
-            bool ready = m_np_cv.wait_for(lock, std::chrono::milliseconds(4), [&]
-                { return m_stop_requested.load() || m_np_inputs.count(frame) > 0; });
+            bool ready = m_np_cv.wait_for(lock, std::chrono::milliseconds(4),
+                                          [&] { return m_stop_requested.load() || m_np_inputs.count(frame) > 0; });
             if (m_stop_requested)
+            {
                 break;
+            }
             if (!ready)
-                continue;   // stall; loop again (drains commands, re-checks stop)
+            {
+                continue; // stall; loop again (drains commands, re-checks stop)
+            }
             frame_inputs = m_np_inputs[frame];
             m_np_inputs.erase(m_np_inputs.begin(), m_np_inputs.lower_bound(frame - 30));
         }
@@ -920,10 +977,14 @@ void Wrapper::EmulationThreadLoop()
         // Lockstep netplay frames are final (every peer has confirmed the inputs
         // before the frame runs), so they count, unlike rollback speculation.
         if (RetroAchievements* ra = RetroAchievements::GetSingleton())
+        {
             ra->DoFrame(this);
+        }
 
         if (m_np_crc_interval > 0 && frame_done % m_np_crc_interval == 0)
+        {
             EmitNetplayCrc(frame_done);
+        }
     }
 }
 }

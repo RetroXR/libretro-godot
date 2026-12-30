@@ -31,11 +31,11 @@ class Wrapper;
 // but set a flag.
 class CameraHandler
 {
-public:
+  public:
     /// For a core that leaves the size to the frontend (a hint of 0).
-    static constexpr unsigned k_default_width  = 320;
+    static constexpr unsigned k_default_width = 320;
     static constexpr unsigned k_default_height = 240;
-    static constexpr unsigned k_max_side       = 2048;
+    static constexpr unsigned k_max_side = 2048;
 
     explicit CameraHandler(Wrapper& wrapper);
 
@@ -73,7 +73,7 @@ public:
     /// Main thread, with no emulation thread running.
     void Reset();
 
-private:
+  private:
     bool Silenced() const;
 
     Wrapper& m_wrapper;

@@ -10,14 +10,15 @@ class Wrapper;
 
 class ThreadCommandUpdateTexture : public ThreadCommand
 {
-public:
-    ThreadCommandUpdateTexture(Wrapper* wrapper, godot::PackedByteArray pixelData, int32_t width, int32_t height, bool flipY);
+  public:
+    ThreadCommandUpdateTexture(Wrapper* wrapper, godot::PackedByteArray pixelData, int32_t width, int32_t height,
+                               bool flipY);
     ~ThreadCommandUpdateTexture() override = default;
 
     void Execute() override;
     bool IsFrameUpload() const override { return true; }
 
-private:
+  private:
     Wrapper* m_wrapper;
     godot::PackedByteArray m_pixelData;
     /// The size these pixels were captured at. Carried with them because the

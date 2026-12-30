@@ -56,27 +56,26 @@ namespace Xenu
 /// BGRA8 -> RGBA8, alpha forced opaque.
 inline void SwizzleBgraToRgbaOpaque(uint8_t* dst, const uint8_t* src, uint32_t pixels)
 {
-    const uint32_t* in  = reinterpret_cast<const uint32_t*>(src);
-    uint32_t*       out = reinterpret_cast<uint32_t*>(dst);
+    const uint32_t* in = reinterpret_cast<const uint32_t*>(src);
+    uint32_t* out = reinterpret_cast<uint32_t*>(dst);
 
     for (uint32_t x = 0; x < pixels; ++x)
     {
         const uint32_t c = in[x];
-        out[x] = 0xff000000u
-               | (c & 0x0000ff00u)
-               | ((c >> 16) & 0xffu)
-               | ((c & 0xffu) << 16);
+        out[x] = 0xff000000u | (c & 0x0000ff00u) | ((c >> 16) & 0xffu) | ((c & 0xffu) << 16);
     }
 }
 
 /// RGBA8 -> RGBA8, alpha forced opaque. A copy that rewrites one channel.
 inline void CopyRgbaOpaque(uint8_t* dst, const uint8_t* src, uint32_t pixels)
 {
-    const uint32_t* in  = reinterpret_cast<const uint32_t*>(src);
-    uint32_t*       out = reinterpret_cast<uint32_t*>(dst);
+    const uint32_t* in = reinterpret_cast<const uint32_t*>(src);
+    uint32_t* out = reinterpret_cast<uint32_t*>(dst);
 
     for (uint32_t x = 0; x < pixels; ++x)
+    {
         out[x] = 0xff000000u | (in[x] & 0x00ffffffu);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -95,15 +94,13 @@ inline void SwizzleBgraToRgba(uint8_t* dst, const uint8_t* src, uint32_t pixels)
         dst[i * 4 + 3] = src[i * 4 + 3];
     }
 #else
-    const uint32_t* in  = reinterpret_cast<const uint32_t*>(src);
-    uint32_t*       out = reinterpret_cast<uint32_t*>(dst);
+    const uint32_t* in = reinterpret_cast<const uint32_t*>(src);
+    uint32_t* out = reinterpret_cast<uint32_t*>(dst);
 
     for (uint32_t x = 0; x < pixels; ++x)
     {
         const uint32_t c = in[x];
-        out[x] = (c & 0xff00ff00u)
-               | ((c >> 16) & 0xffu)
-               | ((c & 0xffu) << 16);
+        out[x] = (c & 0xff00ff00u) | ((c >> 16) & 0xffu) | ((c & 0xffu) << 16);
     }
 #endif
 }
@@ -126,23 +123,23 @@ inline void SnormToRgba8(uint8_t* dst, const uint8_t* src, uint32_t pixels, bool
 #else
     // Adding 128 to a byte is the same as flipping its top bit, which is why
     // this is one XOR rather than four adds.
-    const uint32_t* in  = reinterpret_cast<const uint32_t*>(src);
-    uint32_t*       out = reinterpret_cast<uint32_t*>(dst);
+    const uint32_t* in = reinterpret_cast<const uint32_t*>(src);
+    uint32_t* out = reinterpret_cast<uint32_t*>(dst);
 
     if (bgra)
     {
         for (uint32_t x = 0; x < pixels; ++x)
         {
             const uint32_t c = in[x] ^ 0x80808080u;
-            out[x] = (c & 0xff00ff00u)
-                   | ((c >> 16) & 0xffu)
-                   | ((c & 0xffu) << 16);
+            out[x] = (c & 0xff00ff00u) | ((c >> 16) & 0xffu) | ((c & 0xffu) << 16);
         }
     }
     else
     {
         for (uint32_t x = 0; x < pixels; ++x)
+        {
             out[x] = in[x] ^ 0x80808080u;
+        }
     }
 #endif
 }
@@ -157,7 +154,7 @@ inline void A2b10g10r10ToRgba8(uint8_t* dst, const uint8_t* src, uint32_t pixels
     for (uint32_t i = 0; i < pixels; ++i)
     {
         const uint32_t p = in[i];
-        dst[i * 4 + 0] = static_cast<uint8_t>(((p >>  0) & 0x3FFu) >> 2);
+        dst[i * 4 + 0] = static_cast<uint8_t>(((p >> 0) & 0x3FFu) >> 2);
         dst[i * 4 + 1] = static_cast<uint8_t>(((p >> 10) & 0x3FFu) >> 2);
         dst[i * 4 + 2] = static_cast<uint8_t>(((p >> 20) & 0x3FFu) >> 2);
         dst[i * 4 + 3] = static_cast<uint8_t>(((p >> 30) & 0x3u) * 85u);
@@ -167,10 +164,8 @@ inline void A2b10g10r10ToRgba8(uint8_t* dst, const uint8_t* src, uint32_t pixels
     for (uint32_t x = 0; x < pixels; ++x)
     {
         const uint32_t p = in[x];
-        out[x] = (((p >>  2) & 0xffu))
-               | (((p >> 12) & 0xffu) <<  8)
-               | (((p >> 22) & 0xffu) << 16)
-               | ((((p >> 30) & 0x3u) * 85u) << 24);
+        out[x] = (((p >> 2) & 0xffu)) | (((p >> 12) & 0xffu) << 8) | (((p >> 22) & 0xffu) << 16) |
+                 ((((p >> 30) & 0x3u) * 85u) << 24);
     }
 #endif
 }
@@ -186,7 +181,7 @@ inline void A2r10g10b10ToRgba8(uint8_t* dst, const uint8_t* src, uint32_t pixels
         const uint32_t p = in[i];
         dst[i * 4 + 0] = static_cast<uint8_t>(((p >> 20) & 0x3FFu) >> 2);
         dst[i * 4 + 1] = static_cast<uint8_t>(((p >> 10) & 0x3FFu) >> 2);
-        dst[i * 4 + 2] = static_cast<uint8_t>(((p >>  0) & 0x3FFu) >> 2);
+        dst[i * 4 + 2] = static_cast<uint8_t>(((p >> 0) & 0x3FFu) >> 2);
         dst[i * 4 + 3] = static_cast<uint8_t>(((p >> 30) & 0x3u) * 85u);
     }
 #else
@@ -194,10 +189,8 @@ inline void A2r10g10b10ToRgba8(uint8_t* dst, const uint8_t* src, uint32_t pixels
     for (uint32_t x = 0; x < pixels; ++x)
     {
         const uint32_t p = in[x];
-        out[x] = (((p >> 22) & 0xffu))
-               | (((p >> 12) & 0xffu) <<  8)
-               | (((p >>  2) & 0xffu) << 16)
-               | ((((p >> 30) & 0x3u) * 85u) << 24);
+        out[x] = (((p >> 22) & 0xffu)) | (((p >> 12) & 0xffu) << 8) | (((p >> 2) & 0xffu) << 16) |
+                 ((((p >> 30) & 0x3u) * 85u) << 24);
     }
 #endif
 }
@@ -208,9 +201,8 @@ inline void A2r10g10b10ToRgba8(uint8_t* dst, const uint8_t* src, uint32_t pixels
 /// libretro-common has conv_0rgb1555_argb8888 with an SSE2 body, but no
 /// _abgr8888 sibling, and Godot's FORMAT_RGBA8 wants R in the first byte, which
 /// is why this is ours.
-inline void Xrgb1555ToRgba8(uint8_t* dst, const void* src,
-                            uint32_t width, uint32_t height,
-                            size_t dst_stride, size_t src_stride)
+inline void Xrgb1555ToRgba8(uint8_t* dst, const void* src, uint32_t width, uint32_t height, size_t dst_stride,
+                            size_t src_stride)
 {
     const uint8_t* in_row = static_cast<const uint8_t*>(src);
 
@@ -223,8 +215,8 @@ inline void Xrgb1555ToRgba8(uint8_t* dst, const void* src,
         {
             const uint16_t p = in[x];
             const uint8_t r5 = static_cast<uint8_t>((p >> 10) & 0x1f);
-            const uint8_t g5 = static_cast<uint8_t>((p >>  5) & 0x1f);
-            const uint8_t b5 = static_cast<uint8_t>( p        & 0x1f);
+            const uint8_t g5 = static_cast<uint8_t>((p >> 5) & 0x1f);
+            const uint8_t b5 = static_cast<uint8_t>(p & 0x1f);
             *out++ = static_cast<uint8_t>((r5 << 3) | (r5 >> 2));
             *out++ = static_cast<uint8_t>((g5 << 3) | (g5 >> 2));
             *out++ = static_cast<uint8_t>((b5 << 3) | (b5 >> 2));
@@ -236,14 +228,11 @@ inline void Xrgb1555ToRgba8(uint8_t* dst, const void* src,
         {
             const uint32_t p = in[x];
             const uint32_t r = (p >> 10) & 0x1fu;
-            const uint32_t g = (p >>  5) & 0x1fu;
-            const uint32_t b =  p        & 0x1fu;
+            const uint32_t g = (p >> 5) & 0x1fu;
+            const uint32_t b = p & 0x1fu;
 
             // 5 bits widened to 8 by replicating the high bits, so 0x1f -> 0xff.
-            out[x] = 0xff000000u
-                   | (((b << 3) | (b >> 2)) << 16)
-                   | (((g << 3) | (g >> 2)) <<  8)
-                   |  ((r << 3) | (r >> 2));
+            out[x] = 0xff000000u | (((b << 3) | (b >> 2)) << 16) | (((g << 3) | (g >> 2)) << 8) | ((r << 3) | (r >> 2));
         }
 #endif
         in_row += src_stride;
@@ -257,9 +246,8 @@ inline void Xrgb1555ToRgba8(uint8_t* dst, const void* src,
 /// conv_argb8888_abgr8888 copies it through as alpha -- so a frame that looks
 /// right through a shader sampling .rgb is fully transparent to anything that
 /// blends, which is every 2D draw and every saved PNG.
-inline void Xrgb8888ToRgba8(uint8_t* dst, const void* src,
-                            uint32_t width, uint32_t height,
-                            size_t dst_stride, size_t src_stride)
+inline void Xrgb8888ToRgba8(uint8_t* dst, const void* src, uint32_t width, uint32_t height, size_t dst_stride,
+                            size_t src_stride)
 {
     const uint8_t* in_row = static_cast<const uint8_t*>(src);
 
@@ -281,10 +269,7 @@ inline void Xrgb8888ToRgba8(uint8_t* dst, const void* src,
         for (uint32_t x = 0; x < width; ++x)
         {
             const uint32_t p = in[x];
-            out[x] = 0xff000000u
-                   | ((p & 0xffu) << 16)
-                   | (p & 0x0000ff00u)
-                   | ((p >> 16) & 0xffu);
+            out[x] = 0xff000000u | ((p & 0xffu) << 16) | (p & 0x0000ff00u) | ((p >> 16) & 0xffu);
         }
 #endif
         in_row += src_stride;
@@ -298,9 +283,8 @@ inline void Xrgb8888ToRgba8(uint8_t* dst, const void* src,
 /// The same body as the way out, and not by coincidence: exchanging the first
 /// and third bytes of a pixel is its own inverse, so one conversion serves both
 /// directions and the two bodies above stay the only ones to keep equivalent.
-inline void Rgba8ToXrgb8888(void* dst, const uint8_t* src,
-                            uint32_t width, uint32_t height,
-                            size_t dst_stride, size_t src_stride)
+inline void Rgba8ToXrgb8888(void* dst, const uint8_t* src, uint32_t width, uint32_t height, size_t dst_stride,
+                            size_t src_stride)
 {
     Xrgb8888ToRgba8(static_cast<uint8_t*>(dst), src, width, height, dst_stride, src_stride);
 }

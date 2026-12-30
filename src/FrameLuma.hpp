@@ -33,13 +33,14 @@ enum class FrameLumaFormat : int
 /// GRID_W x GRID_H samples spread over the whole picture. R.O.B.'s flashes fill
 /// the screen, so a sparse grid tells a black frame from a bright one at a few
 /// hundred reads a frame. Returns -1 for a frame it cannot read.
-inline float FrameMeanLuma(const void* data, FrameLumaFormat format, uint32_t width,
-                           uint32_t height, size_t pitch)
+inline float FrameMeanLuma(const void* data, FrameLumaFormat format, uint32_t width, uint32_t height, size_t pitch)
 {
     constexpr uint32_t GRID_W = 24;
     constexpr uint32_t GRID_H = 18;
     if (!data || width == 0 || height == 0 || pitch == 0)
+    {
         return -1.0f;
+    }
     const uint8_t* base = static_cast<const uint8_t*>(data);
     double sum = 0.0;
     uint32_t n = 0;
@@ -93,7 +94,7 @@ inline float FrameMeanLuma(const void* data, FrameLumaFormat format, uint32_t wi
 /// OLDEST values, never blocks the core.
 class FrameLumaRing
 {
-public:
+  public:
     static constexpr size_t CAPACITY = 1024;
 
     void SetArmed(bool armed)
@@ -102,7 +103,9 @@ public:
         // Idempotent: a watcher re-arms every frame it is looking, and that
         // must not throw away what is queued.
         if (m_armed == armed)
+        {
             return;
+        }
         m_armed = armed;
         m_values.clear();
         m_last = -1.0f;
@@ -120,7 +123,9 @@ public:
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (!m_armed)
+        {
             return;
+        }
         m_last = luma;
         Append(luma);
     }
@@ -131,7 +136,9 @@ public:
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (!m_armed)
+        {
             return;
+        }
         Append(m_last);
     }
 
@@ -149,7 +156,7 @@ public:
         return m_dropped;
     }
 
-private:
+  private:
     void Append(float luma)
     {
         if (m_values.size() >= CAPACITY)

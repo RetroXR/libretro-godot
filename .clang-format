@@ -1,0 +1,30 @@
+---
+# Adapted from Zephyr's .clang-format, with this project's own indentation, braces and line length.
+# InsertBraces is the point: a second line under an unbraced if ran outside its check (netplay, 2026-12-30).
+BasedOnStyle: LLVM
+AlignConsecutiveMacros: AcrossComments
+AlignEscapedNewlines: DontAlign
+AllowShortBlocksOnASingleLine: Never
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortEnumsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: false
+AllowShortLoopsOnASingleLine: false
+BitFieldColonSpacing: After
+BreakBeforeBraces: Allman
+ColumnLimit: 120
+ConstructorInitializerIndentWidth: 4
+ContinuationIndentWidth: 4
+FixNamespaceComments: false
+IndentCaseLabels: false
+IndentGotoLabels: false
+IndentWidth: 4
+InsertBraces: true
+InsertNewlineAtEOF: true
+SpaceBeforeInheritanceColon: true
+SpaceBeforeParens: ControlStatementsExceptControlMacros
+# This repository writes `Type& name`; RetroXR's other extensions write `Type &name`.
+PointerAlignment: Left
+SortIncludes: Never
+SortUsingDeclarations: Never
+UseTab: Never

@@ -56,7 +56,9 @@ void Wrapper::LoadSramFromSource()
 {
     m_sram_shadow.clear();
     if (!m_core || !m_core->retro_get_memory_data || !m_core->retro_get_memory_size)
+    {
         return;
+    }
     void* sram = m_core->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
     size_t size = m_core->retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
     if (sram == nullptr || size == 0)
@@ -64,9 +66,11 @@ void Wrapper::LoadSramFromSource()
         // A path with no region behind it is the bsnes shape: the core saves
         // through its own VFS and nothing written here will ever reach disk.
         if (!m_sram_path.empty() || m_sram_pending.size() > 0)
-            LogWarning("SRAM: core exposes no SAVE_RAM region - " +
-                       (m_sram_path.empty() ? std::string("injected bytes dropped")
-                                            : m_sram_path + " will never be written"));
+        {
+            LogWarning("SRAM: core exposes no SAVE_RAM region - " + (m_sram_path.empty()
+                                                                         ? std::string("injected bytes dropped")
+                                                                         : m_sram_path + " will never be written"));
+        }
         return;
     }
 
@@ -87,13 +91,19 @@ void Wrapper::LoadSramFromSource()
             size_t n = std::min(size, file_size);
             file.read(reinterpret_cast<char*>(sram), n);
             if (!file)
-                LogError("SRAM: short read from " + m_sram_path + " (" +
-                         std::to_string(file.gcount()) + " of " + std::to_string(n) + " bytes)");
+            {
+                LogError("SRAM: short read from " + m_sram_path + " (" + std::to_string(file.gcount()) + " of " +
+                         std::to_string(n) + " bytes)");
+            }
             else
+            {
                 Log("SRAM: loaded " + std::to_string(n) + " bytes from " + m_sram_path);
+            }
             if (file_size != size)
+            {
                 LogWarning("SRAM: " + m_sram_path + " is " + std::to_string(file_size) +
                            " bytes but the core's region is " + std::to_string(size));
+            }
         }
         else
         {
@@ -102,8 +112,7 @@ void Wrapper::LoadSramFromSource()
     }
     else if (!m_sram_path.empty())
     {
-        Log("SRAM: no file yet at " + m_sram_path + " (fresh save, " +
-            std::to_string(size) + " byte region)");
+        Log("SRAM: no file yet at " + m_sram_path + " (fresh save, " + std::to_string(size) + " byte region)");
     }
     else if (m_removable_storage)
     {
@@ -123,25 +132,32 @@ void Wrapper::LoadSramFromSource()
 void Wrapper::FlushSramIfDirty(bool final_flush)
 {
     if (m_sram_path.empty() || !m_core || !m_core->retro_get_memory_data || !m_core->retro_get_memory_size)
+    {
         return;
+    }
     void* sram = m_core->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
     size_t size = m_core->retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
     if (sram == nullptr || size == 0)
+    {
         return;
-    if (m_sram_shadow.size() == size &&
-        std::memcmp(m_sram_shadow.data(), sram, size) == 0)
+    }
+    if (m_sram_shadow.size() == size && std::memcmp(m_sram_shadow.data(), sram, size) == 0)
     {
         // Only said at shutdown: the periodic check runs every 600 frames and
         // "unchanged" is its normal answer.
         if (final_flush)
+        {
             Log("SRAM: unchanged since last flush, " + m_sram_path + " left as is");
+        }
         return;
     }
 
     std::error_code ec;
     std::filesystem::create_directories(Xenu::PathFromUtf8(m_sram_path).parent_path(), ec);
     if (ec)
+    {
         LogWarning("SRAM: cannot create directory for " + m_sram_path + " - " + ec.message());
+    }
     std::ofstream file(Xenu::PathFromUtf8(m_sram_path), std::ios::binary | std::ios::trunc);
     if (!file)
     {
@@ -159,14 +175,14 @@ void Wrapper::FlushSramIfDirty(bool final_flush)
         return;
     }
     m_sram_shadow.assign(static_cast<uint8_t*>(sram), static_cast<uint8_t*>(sram) + size);
-    Log("SRAM: flushed " + std::to_string(size) + " bytes to " + m_sram_path +
-        (final_flush ? " (final)" : ""));
+    Log("SRAM: flushed " + std::to_string(size) + " bytes to " + m_sram_path + (final_flush ? " (final)" : ""));
 
     // Closed above so the file is complete on disk before anyone is told about
     // it; a listener that uploads must never read a half-written save.
     if (Libretro* node = LiveLibretroNode())
-        node->NotifySramFlushed(
-            godot::String::utf8(m_sram_path.c_str()), static_cast<int64_t>(size), final_flush);
+    {
+        node->NotifySramFlushed(godot::String::utf8(m_sram_path.c_str()), static_cast<int64_t>(size), final_flush);
+    }
 }
 
 /// Emu thread: memory-card hot-swap. Flush the old card, adopt the new one.
@@ -205,11 +221,15 @@ void Wrapper::SnapshotPack()
 {
     m_pack_shadow.clear();
     if (m_pack_path.empty() || !m_core || !m_core->retro_get_memory_data || !m_core->retro_get_memory_size)
+    {
         return;
+    }
     void* pack = m_core->retro_get_memory_data(RETRO_MEMORY_SNES_BSX_PACK);
     size_t size = m_core->retro_get_memory_size(RETRO_MEMORY_SNES_BSX_PACK);
     if (pack == nullptr || size == 0)
+    {
         return;
+    }
     m_pack_shadow.assign(static_cast<uint8_t*>(pack), static_cast<uint8_t*>(pack) + size);
     Log("Pack: watching " + std::to_string(size) + " bytes for " + m_pack_path);
 }
@@ -222,16 +242,21 @@ void Wrapper::SnapshotPack()
 void Wrapper::FlushPackIfDirty(bool final_flush)
 {
     if (m_pack_path.empty() || !m_core || !m_core->retro_get_memory_data || !m_core->retro_get_memory_size)
+    {
         return;
+    }
     void* pack = m_core->retro_get_memory_data(RETRO_MEMORY_SNES_BSX_PACK);
     size_t size = m_core->retro_get_memory_size(RETRO_MEMORY_SNES_BSX_PACK);
     if (pack == nullptr || size == 0)
+    {
         return;
-    if (m_pack_shadow.size() == size &&
-        std::memcmp(m_pack_shadow.data(), pack, size) == 0)
+    }
+    if (m_pack_shadow.size() == size && std::memcmp(m_pack_shadow.data(), pack, size) == 0)
     {
         if (final_flush)
+        {
             Log("Pack: unchanged, " + m_pack_path + " left as is");
+        }
         return;
     }
 
@@ -263,12 +288,12 @@ void Wrapper::FlushPackIfDirty(bool final_flush)
         return;
     }
     m_pack_shadow.assign(static_cast<uint8_t*>(pack), static_cast<uint8_t*>(pack) + size);
-    Log("Pack: flushed " + std::to_string(size) + " bytes to " + m_pack_path +
-        (final_flush ? " (final)" : ""));
+    Log("Pack: flushed " + std::to_string(size) + " bytes to " + m_pack_path + (final_flush ? " (final)" : ""));
 
     if (Libretro* node = LiveLibretroNode())
-        node->NotifySramFlushed(
-            godot::String::utf8(m_pack_path.c_str()), static_cast<int64_t>(size), final_flush);
+    {
+        node->NotifySramFlushed(godot::String::utf8(m_pack_path.c_str()), static_cast<int64_t>(size), final_flush);
+    }
 }
 
 /// The A-slot id is deliberately never used for the Sufami Turbo: snes9x answers
@@ -282,16 +307,15 @@ void Wrapper::SetSramBPath(const godot::String& path, unsigned memory_id)
     std::string p = path.utf8().get_data();
     if (m_running)
     {
-        m_emu_thread_commands_queue.enqueue(
-            std::make_unique<EmuThreadCommandSetSramB>(p, memory_id));
-        Log("SRAM B: hot-swap queued to " + (p.empty() ? std::string("<none>") : p) +
-            " (memory id " + std::to_string(memory_id) + ")");
+        m_emu_thread_commands_queue.enqueue(std::make_unique<EmuThreadCommandSetSramB>(p, memory_id));
+        Log("SRAM B: hot-swap queued to " + (p.empty() ? std::string("<none>") : p) + " (memory id " +
+            std::to_string(memory_id) + ")");
         return;
     }
     m_sram_b_path = p;
     m_sram_b_id = memory_id;
-    Log("SRAM B: path set to " + (p.empty() ? std::string("<none>") : p) +
-        " (memory id " + std::to_string(memory_id) + ")");
+    Log("SRAM B: path set to " + (p.empty() ? std::string("<none>") : p) + " (memory id " + std::to_string(memory_id) +
+        ")");
 }
 
 /// Emu thread: fill the second region from its file, then snapshot it for the
@@ -301,10 +325,14 @@ void Wrapper::LoadSramBFromSource()
 {
     m_sram_b_shadow.clear();
     if (!m_core || !m_core->retro_get_memory_data || !m_core->retro_get_memory_size)
+    {
         return;
+    }
     // No file and nothing removable to blank: this machine has no second region.
     if (m_sram_b_path.empty() && !m_removable_storage)
+    {
         return;
+    }
     void* sram = m_core->retro_get_memory_data(m_sram_b_id);
     size_t size = m_core->retro_get_memory_size(m_sram_b_id);
     if (sram == nullptr || size == 0)
@@ -330,12 +358,18 @@ void Wrapper::LoadSramBFromSource()
                 size_t n = std::min(size, file_size);
                 file.read(reinterpret_cast<char*>(sram), n);
                 if (!file)
+                {
                     LogError("SRAM B: short read from " + m_sram_b_path);
+                }
                 else
+                {
                     Log("SRAM B: loaded " + std::to_string(n) + " bytes from " + m_sram_b_path);
+                }
                 if (file_size != size)
+                {
                     LogWarning("SRAM B: " + m_sram_b_path + " is " + std::to_string(file_size) +
                                " bytes but the core's region is " + std::to_string(size));
+                }
             }
             else
             {
@@ -362,23 +396,30 @@ void Wrapper::LoadSramBFromSource()
 void Wrapper::FlushSramBIfDirty(bool final_flush)
 {
     if (m_sram_b_path.empty() || !m_core || !m_core->retro_get_memory_data || !m_core->retro_get_memory_size)
+    {
         return;
+    }
     void* sram = m_core->retro_get_memory_data(m_sram_b_id);
     size_t size = m_core->retro_get_memory_size(m_sram_b_id);
     if (sram == nullptr || size == 0)
+    {
         return;
-    if (m_sram_b_shadow.size() == size &&
-        std::memcmp(m_sram_b_shadow.data(), sram, size) == 0)
+    }
+    if (m_sram_b_shadow.size() == size && std::memcmp(m_sram_b_shadow.data(), sram, size) == 0)
     {
         if (final_flush)
+        {
             Log("SRAM B: unchanged since last flush, " + m_sram_b_path + " left as is");
+        }
         return;
     }
 
     std::error_code ec;
     std::filesystem::create_directories(Xenu::PathFromUtf8(m_sram_b_path).parent_path(), ec);
     if (ec)
+    {
         LogWarning("SRAM B: cannot create directory for " + m_sram_b_path + " - " + ec.message());
+    }
     std::ofstream file(Xenu::PathFromUtf8(m_sram_b_path), std::ios::binary | std::ios::trunc);
     if (!file)
     {
@@ -393,12 +434,12 @@ void Wrapper::FlushSramBIfDirty(bool final_flush)
         return;
     }
     m_sram_b_shadow.assign(static_cast<uint8_t*>(sram), static_cast<uint8_t*>(sram) + size);
-    Log("SRAM B: flushed " + std::to_string(size) + " bytes to " + m_sram_b_path +
-        (final_flush ? " (final)" : ""));
+    Log("SRAM B: flushed " + std::to_string(size) + " bytes to " + m_sram_b_path + (final_flush ? " (final)" : ""));
 
     if (Libretro* node = LiveLibretroNode())
-        node->NotifySramFlushed(
-            godot::String::utf8(m_sram_b_path.c_str()), static_cast<int64_t>(size), final_flush);
+    {
+        node->NotifySramFlushed(godot::String::utf8(m_sram_b_path.c_str()), static_cast<int64_t>(size), final_flush);
+    }
 }
 
 /// Emu thread: second-region hot-swap, the mirror of ApplySramSwap.
@@ -431,12 +472,16 @@ void Wrapper::LoadRtcFromSource()
     m_rtc_shadow.clear();
     m_rtc_on_disk = false;
     if (m_rtc_path.empty() || !m_core || !m_core->retro_get_memory_data || !m_core->retro_get_memory_size)
+    {
         return;
+    }
     uint8_t* rtc = static_cast<uint8_t*>(m_core->retro_get_memory_data(RETRO_MEMORY_RTC));
     size_t size = m_core->retro_get_memory_size(RETRO_MEMORY_RTC);
     // No clock on this cartridge, or none this core exposes: no file is kept.
     if (rtc == nullptr || size == 0)
+    {
         return;
+    }
 
     if (Xenu::MayHoldFile(Xenu::PathFromUtf8(m_rtc_path)))
     {
@@ -451,9 +496,8 @@ void Wrapper::LoadRtcFromSource()
         // core's, and part of one is not a time.
         else if (file_size != size)
         {
-            LogWarning("RTC: " + m_rtc_path + " is " + std::to_string(file_size) +
-                       " bytes but the core's clock is " + std::to_string(size) +
-                       "; the clock starts fresh");
+            LogWarning("RTC: " + m_rtc_path + " is " + std::to_string(file_size) + " bytes but the core's clock is " +
+                       std::to_string(size) + "; the clock starts fresh");
         }
         else if (!file.seekg(0, std::ios::beg).read(reinterpret_cast<char*>(bytes.data()), size))
         {
@@ -476,16 +520,22 @@ void Wrapper::LoadRtcFromSource()
 void Wrapper::FlushRtcIfDirty(bool final_flush)
 {
     if (m_rtc_shadow.empty() || !m_core || !m_core->retro_get_memory_data || !m_core->retro_get_memory_size)
+    {
         return;
+    }
     uint8_t* rtc = static_cast<uint8_t*>(m_core->retro_get_memory_data(RETRO_MEMORY_RTC));
     size_t size = m_core->retro_get_memory_size(RETRO_MEMORY_RTC);
     if (rtc == nullptr || size != m_rtc_shadow.size())
+    {
         return;
+    }
     // A clock that has never been written is written once even if unchanged: a
     // clock's value is often a start time, and not keeping it restarts the clock
     // at zero every power-on.
     if (m_rtc_on_disk && std::memcmp(m_rtc_shadow.data(), rtc, size) == 0)
+    {
         return;
+    }
 
     std::error_code ec;
     std::filesystem::create_directories(Xenu::PathFromUtf8(m_rtc_path).parent_path(), ec);
@@ -507,7 +557,9 @@ void Wrapper::FlushRtcIfDirty(bool final_flush)
     // Only the last write is announced: a clock that counts seconds is dirty at
     // every periodic check.
     if (final_flush)
+    {
         Log("RTC: flushed " + std::to_string(size) + " bytes to " + m_rtc_path + " (final)");
+    }
 }
 
 void Wrapper::SetMemoryDescriptors(const retro_memory_map* memory_maps)
@@ -515,7 +567,9 @@ void Wrapper::SetMemoryDescriptors(const retro_memory_map* memory_maps)
     m_memory_descriptors.clear();
     m_memory_addrspaces.clear();
     if (memory_maps == nullptr || memory_maps->descriptors == nullptr)
+    {
         return;
+    }
 
     const size_t count = memory_maps->num_descriptors;
     // Both reserved up front. The descriptors hold char* into the strings, so a
@@ -524,16 +578,17 @@ void Wrapper::SetMemoryDescriptors(const retro_memory_map* memory_maps)
     m_memory_addrspaces.reserve(count);
 
     for (size_t i = 0; i < count; ++i)
-        m_memory_addrspaces.emplace_back(memory_maps->descriptors[i].addrspace
-            ? memory_maps->descriptors[i].addrspace : "");
+    {
+        m_memory_addrspaces.emplace_back(memory_maps->descriptors[i].addrspace ? memory_maps->descriptors[i].addrspace
+                                                                               : "");
+    }
 
     for (size_t i = 0; i < count; ++i)
     {
         retro_memory_descriptor descriptor = memory_maps->descriptors[i];
         // ptr is the core's own allocation, valid until the core sends another map,
         // so it is carried across as-is. Only addrspace has to be re-pointed at our copy.
-        descriptor.addrspace = m_memory_addrspaces[i].empty()
-            ? nullptr : m_memory_addrspaces[i].c_str();
+        descriptor.addrspace = m_memory_addrspaces[i].empty() ? nullptr : m_memory_addrspaces[i].c_str();
         m_memory_descriptors.push_back(descriptor);
     }
 
@@ -545,7 +600,9 @@ void Wrapper::GetCoreMemory(uint32_t id, uint8_t*& out_data, size_t& out_size) c
     out_data = nullptr;
     out_size = 0;
     if (!m_core || !m_core->retro_get_memory_data || !m_core->retro_get_memory_size)
+    {
         return;
+    }
     out_data = static_cast<uint8_t*>(m_core->retro_get_memory_data(id));
     out_size = m_core->retro_get_memory_size(id);
 }
@@ -567,9 +624,13 @@ godot::Dictionary Wrapper::SnapshotMappedRam() const
     for (const retro_memory_descriptor& descriptor : m_memory_descriptors)
     {
         if (descriptor.ptr == nullptr || descriptor.len == 0)
+        {
             continue;
+        }
         if (descriptor.flags & RETRO_MEMDESC_CONST)
+        {
             continue;
+        }
         const uint8_t* base = static_cast<const uint8_t*>(descriptor.ptr) + descriptor.offset;
         const int64_t len = static_cast<int64_t>(descriptor.len);
         const int64_t at = data.size();
@@ -599,13 +660,15 @@ godot::Dictionary Wrapper::SnapshotMappedRam() const
 void Wrapper::SetSramRegionPath(int index, const godot::String& path, int64_t offset, int64_t length)
 {
     if (index < 0 || index >= RETRO_TRANSFER_PAK_PORTS)
+    {
         return;
+    }
     std::lock_guard<std::mutex> lock(m_sram_region_mutex);
     SramRegion staged;
-    staged.path   = path.utf8().get_data();
+    staged.path = path.utf8().get_data();
     staged.offset = offset > 0 ? static_cast<size_t>(offset) : 0;
     staged.length = length > 0 ? static_cast<size_t>(length) : 0;
-    m_sram_region_pending[index]     = staged;
+    m_sram_region_pending[index] = staged;
     m_sram_region_has_pending[index] = true;
     m_sram_region_dirty.store(true, std::memory_order_release);
 }
@@ -618,7 +681,9 @@ void Wrapper::ClearSramRegion(int index)
 void Wrapper::ApplySramRegionSwaps()
 {
     if (!m_sram_region_dirty.exchange(false, std::memory_order_acq_rel))
+    {
         return;
+    }
 
     for (int i = 0; i < RETRO_TRANSFER_PAK_PORTS; ++i)
     {
@@ -626,25 +691,27 @@ void Wrapper::ApplySramRegionSwaps()
         {
             std::lock_guard<std::mutex> lock(m_sram_region_mutex);
             if (!m_sram_region_has_pending[i])
+            {
                 continue;
+            }
             staged = m_sram_region_pending[i];
             m_sram_region_has_pending[i] = false;
         }
-        if (m_sram_regions[i].path == staged.path &&
-            m_sram_regions[i].offset == staged.offset &&
+        if (m_sram_regions[i].path == staged.path && m_sram_regions[i].offset == staged.offset &&
             m_sram_regions[i].length == staged.length)
+        {
             continue;
+        }
 
         // Final for the outgoing pak: nothing writes to that file again for this
         // seating, so a pak pulled mid-game keeps what was on it.
         FlushSramRegionIfDirty(i, true);
-        m_sram_regions[i].path   = staged.path;
+        m_sram_regions[i].path = staged.path;
         m_sram_regions[i].offset = staged.offset;
         m_sram_regions[i].length = staged.length;
         m_sram_regions[i].shadow.clear();
         LoadSramRegion(i);
-        Log("PAK " + std::to_string(i) + ": bound " +
-            (staged.path.empty() ? std::string("<none>") : staged.path));
+        Log("PAK " + std::to_string(i) + ": bound " + (staged.path.empty() ? std::string("<none>") : staged.path));
     }
 }
 
@@ -653,21 +720,26 @@ uint8_t* Wrapper::SramRegionWindow(int index, size_t& out_len)
     out_len = 0;
     const SramRegion& r = m_sram_regions[index];
     if (r.path.empty() || r.length == 0)
+    {
         return nullptr;
+    }
     if (!m_core || !m_core->retro_get_memory_data || !m_core->retro_get_memory_size)
+    {
         return nullptr;
-    void* sram  = m_core->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
+    }
+    void* sram = m_core->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
     size_t size = m_core->retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
     if (sram == nullptr || size == 0)
+    {
         return nullptr;
+    }
     if (r.offset + r.length > size)
     {
         // Said out loud: a slip here does not error, it writes a perfectly valid
         // pak image over the EEPROM or over the pak next door, and that is
         // invisible from inside the game.
-        LogError("PAK " + std::to_string(index) + ": region " +
-                 std::to_string(r.offset) + "+" + std::to_string(r.length) +
-                 " does not fit in SAVE_RAM (" + std::to_string(size) + ")");
+        LogError("PAK " + std::to_string(index) + ": region " + std::to_string(r.offset) + "+" +
+                 std::to_string(r.length) + " does not fit in SAVE_RAM (" + std::to_string(size) + ")");
         return nullptr;
     }
     out_len = r.length;
@@ -679,7 +751,9 @@ void Wrapper::LoadSramRegion(int index)
     size_t len = 0;
     uint8_t* window = SramRegionWindow(index, len);
     if (window == nullptr)
+    {
         return;
+    }
     SramRegion& r = m_sram_regions[index];
 
     std::vector<uint8_t> bytes;
@@ -718,14 +792,18 @@ void Wrapper::LoadSramRegion(int index)
     r.shadow.assign(window, window + len);
     Log("PAK " + std::to_string(index) + ": loaded " + std::to_string(n) + " bytes from " + r.path);
     if (bytes.size() != len)
-        LogWarning("PAK " + std::to_string(index) + ": " + r.path + " is " +
-                   std::to_string(bytes.size()) + " bytes but the region is " + std::to_string(len));
+    {
+        LogWarning("PAK " + std::to_string(index) + ": " + r.path + " is " + std::to_string(bytes.size()) +
+                   " bytes but the region is " + std::to_string(len));
+    }
 }
 
 void Wrapper::LoadSramRegionsFromSource()
 {
     for (int i = 0; i < RETRO_TRANSFER_PAK_PORTS; ++i)
+    {
         LoadSramRegion(i);
+    }
 }
 
 void Wrapper::FlushSramRegionIfDirty(int index, bool final_flush)
@@ -733,20 +811,25 @@ void Wrapper::FlushSramRegionIfDirty(int index, bool final_flush)
     size_t len = 0;
     uint8_t* window = SramRegionWindow(index, len);
     if (window == nullptr)
+    {
         return;
+    }
     SramRegion& r = m_sram_regions[index];
     if (r.shadow.size() == len && std::memcmp(r.shadow.data(), window, len) == 0)
     {
         if (final_flush)
+        {
             Log("PAK " + std::to_string(index) + ": unchanged, " + r.path + " left as is");
+        }
         return;
     }
 
     std::error_code ec;
     std::filesystem::create_directories(Xenu::PathFromUtf8(r.path).parent_path(), ec);
     if (ec)
-        LogWarning("PAK " + std::to_string(index) + ": cannot create directory for " + r.path +
-                   " - " + ec.message());
+    {
+        LogWarning("PAK " + std::to_string(index) + ": cannot create directory for " + r.path + " - " + ec.message());
+    }
     std::ofstream file(Xenu::PathFromUtf8(r.path), std::ios::binary | std::ios::trunc);
     if (!file)
     {
@@ -757,8 +840,7 @@ void Wrapper::FlushSramRegionIfDirty(int index, bool final_flush)
     file.close();
     if (!file)
     {
-        LogError("PAK " + std::to_string(index) + ": short write to " + r.path +
-                 "; will retry on the next flush");
+        LogError("PAK " + std::to_string(index) + ": short write to " + r.path + "; will retry on the next flush");
         return;
     }
     r.shadow.assign(window, window + len);
@@ -766,14 +848,17 @@ void Wrapper::FlushSramRegionIfDirty(int index, bool final_flush)
         (final_flush ? " (final)" : ""));
 
     if (Libretro* node = LiveLibretroNode())
-        node->NotifySramFlushed(
-            godot::String::utf8(r.path.c_str()), static_cast<int64_t>(len), final_flush);
+    {
+        node->NotifySramFlushed(godot::String::utf8(r.path.c_str()), static_cast<int64_t>(len), final_flush);
+    }
 }
 
 void Wrapper::FlushSramRegionsIfDirty(bool final_flush)
 {
     for (int i = 0; i < RETRO_TRANSFER_PAK_PORTS; ++i)
+    {
         FlushSramRegionIfDirty(i, final_flush);
+    }
 }
 
 // -- Transfer Pak media, per port -------------------------------------------
@@ -781,12 +866,16 @@ void Wrapper::FlushSramRegionsIfDirty(bool final_flush)
 void Wrapper::SetTransferPak(int port, const godot::String& rom_path, const godot::String& ram_path)
 {
     if (port < 0 || port >= RETRO_TRANSFER_PAK_PORTS)
+    {
         return;
+    }
     std::lock_guard<std::mutex> lock(m_transfer_pak_mutex);
     std::string rom = rom_path.utf8().get_data();
     std::string ram = ram_path.utf8().get_data();
     if (m_transfer_pak_rom[port] == rom && m_transfer_pak_ram[port] == ram)
+    {
         return;
+    }
     m_transfer_pak_rom[port] = rom;
     m_transfer_pak_ram[port] = ram;
     Log("Transfer Pak " + std::to_string(port) + ": rom=" + (rom.empty() ? std::string("<none>") : rom) +
@@ -807,7 +896,9 @@ void Wrapper::SetTransferPak(int port, const godot::String& rom_path, const godo
         std::error_code ec;
         std::filesystem::create_directories(Xenu::PathFromUtf8(ram).parent_path(), ec);
         if (ec)
+        {
             LogError("Transfer Pak: cannot create save directory for " + ram);
+        }
     }
     // Only a swap made WHILE THE CORE IS RUNNING is a generation change.
     //
@@ -828,7 +919,9 @@ void Wrapper::SetTransferPak(int port, const godot::String& rom_path, const godo
     // case the counter exists for: the core only re-reads on a pak TYPE
     // transition and would otherwise never notice.
     if (m_running)
+    {
         ++m_transfer_pak_generation[port];
+    }
 }
 
 void Wrapper::ClearTransferPak(int port)
@@ -840,7 +933,9 @@ void Wrapper::ClearTransferPak(int port)
 void Wrapper::SetTransferPakClock(int port, const godot::String& rtc_path)
 {
     if (port < 0 || port >= RETRO_TRANSFER_PAK_PORTS)
+    {
         return;
+    }
     std::lock_guard<std::mutex> lock(m_transfer_pak_mutex);
     m_transfer_pak_rtc[port] = rtc_path.utf8().get_data();
 }
@@ -848,7 +943,9 @@ void Wrapper::SetTransferPakClock(int port, const godot::String& rtc_path)
 const char* Wrapper::TransferPakRtcFor(unsigned port)
 {
     if (port >= RETRO_TRANSFER_PAK_PORTS)
+    {
         return nullptr;
+    }
     std::lock_guard<std::mutex> lock(m_transfer_pak_mutex);
     m_transfer_pak_rtc_view[port] = m_transfer_pak_rtc[port];
     return m_transfer_pak_rtc_view[port].empty() ? nullptr : m_transfer_pak_rtc_view[port].c_str();
@@ -857,7 +954,9 @@ const char* Wrapper::TransferPakRtcFor(unsigned port)
 const char* Wrapper::TransferPakRomFor(unsigned port)
 {
     if (port >= RETRO_TRANSFER_PAK_PORTS)
+    {
         return nullptr;
+    }
     std::lock_guard<std::mutex> lock(m_transfer_pak_mutex);
     m_transfer_pak_rom_view[port] = m_transfer_pak_rom[port];
     return m_transfer_pak_rom_view[port].empty() ? nullptr : m_transfer_pak_rom_view[port].c_str();
@@ -866,7 +965,9 @@ const char* Wrapper::TransferPakRomFor(unsigned port)
 const char* Wrapper::TransferPakRamFor(unsigned port)
 {
     if (port >= RETRO_TRANSFER_PAK_PORTS)
+    {
         return nullptr;
+    }
     std::lock_guard<std::mutex> lock(m_transfer_pak_mutex);
     m_transfer_pak_ram_view[port] = m_transfer_pak_ram[port];
     return m_transfer_pak_ram_view[port].empty() ? nullptr : m_transfer_pak_ram_view[port].c_str();
@@ -875,7 +976,9 @@ const char* Wrapper::TransferPakRamFor(unsigned port)
 unsigned Wrapper::TransferPakGenerationFor(unsigned port)
 {
     if (port >= RETRO_TRANSFER_PAK_PORTS)
+    {
         return 0;
+    }
     std::lock_guard<std::mutex> lock(m_transfer_pak_mutex);
     return m_transfer_pak_generation[port];
 }
@@ -885,33 +988,45 @@ unsigned Wrapper::TransferPakGenerationFor(unsigned port)
 void Wrapper::WireSaveRegions()
 {
     if (m_save_regions_wired)
+    {
         return;
+    }
     m_save_regions_wired = true;
     m_save_regions.SetCore(
-        [this](unsigned id) -> void* {
-            return (m_core && m_core->retro_get_memory_data) ? m_core->retro_get_memory_data(id) : nullptr;
-        },
-        [this](unsigned id) -> size_t {
-            return (m_core && m_core->retro_get_memory_size) ? m_core->retro_get_memory_size(id) : 0;
+        [this](unsigned id) -> void*
+        { return (m_core && m_core->retro_get_memory_data) ? m_core->retro_get_memory_data(id) : nullptr; },
+        [this](unsigned id) -> size_t
+        { return (m_core && m_core->retro_get_memory_size) ? m_core->retro_get_memory_size(id) : 0; });
+    m_save_regions.SetLog(
+        [](int level, const std::string& line)
+        {
+            if (level >= 2)
+            {
+                LogError(line);
+            }
+            else if (level == 1)
+            {
+                LogWarning(line);
+            }
+            else
+            {
+                Log(line);
+            }
         });
-    m_save_regions.SetLog([](int level, const std::string& line) {
-        if (level >= 2)
-            LogError(line);
-        else if (level == 1)
-            LogWarning(line);
-        else
-            Log(line);
-    });
     // Announced like every other save, so RomM sync and the save panels hear
     // about a region's file the moment it is complete on disk.
-    m_save_regions.SetFlushed([this](const std::string& path, size_t size, bool final_flush) {
-        if (Libretro* node = LiveLibretroNode())
-            node->NotifySramFlushed(godot::String::utf8(path.c_str()), static_cast<int64_t>(size), final_flush);
-    });
+    m_save_regions.SetFlushed(
+        [this](const std::string& path, size_t size, bool final_flush)
+        {
+            if (Libretro* node = LiveLibretroNode())
+            {
+                node->NotifySramFlushed(godot::String::utf8(path.c_str()), static_cast<int64_t>(size), final_flush);
+            }
+        });
 }
 
-void Wrapper::SetSaveRegionPath(unsigned memory_id, const godot::String& path,
-                                int64_t fallback_offset, int64_t fallback_length)
+void Wrapper::SetSaveRegionPath(unsigned memory_id, const godot::String& path, int64_t fallback_offset,
+                                int64_t fallback_length)
 {
     SaveRegionOp op;
     op.kind = SaveRegionOp::BIND;
@@ -959,7 +1074,9 @@ void Wrapper::ApplySaveRegionOps(bool running)
 {
     WireSaveRegions();
     if (!m_save_region_dirty.exchange(false, std::memory_order_acq_rel))
+    {
         return;
+    }
     std::vector<SaveRegionOp> ops;
     {
         std::lock_guard<std::mutex> lock(m_save_region_mutex);
@@ -969,10 +1086,18 @@ void Wrapper::ApplySaveRegionOps(bool running)
     {
         switch (op.kind)
         {
-        case SaveRegionOp::BIND:   m_save_regions.Bind(op.binding, running); break;
-        case SaveRegionOp::DATA:   m_save_regions.SetData(op.binding.id, op.binding.data); break;
-        case SaveRegionOp::UNBIND: m_save_regions.Unbind(op.binding.id); break;
-        case SaveRegionOp::CLEAR:  m_save_regions.Clear(); break;
+        case SaveRegionOp::BIND:
+            m_save_regions.Bind(op.binding, running);
+            break;
+        case SaveRegionOp::DATA:
+            m_save_regions.SetData(op.binding.id, op.binding.data);
+            break;
+        case SaveRegionOp::UNBIND:
+            m_save_regions.Unbind(op.binding.id);
+            break;
+        case SaveRegionOp::CLEAR:
+            m_save_regions.Clear();
+            break;
         }
     }
 }

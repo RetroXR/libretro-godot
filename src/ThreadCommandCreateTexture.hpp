@@ -10,13 +10,14 @@ class Wrapper;
 
 class ThreadCommandCreateTexture : public ThreadCommand
 {
-public:
-    ThreadCommandCreateTexture(Wrapper* wrapper, godot::Image::Format image_format, godot::PackedByteArray pixel_data, int32_t width, int32_t height, bool flip_y);
+  public:
+    ThreadCommandCreateTexture(Wrapper* wrapper, godot::Image::Format image_format, godot::PackedByteArray pixel_data,
+                               int32_t width, int32_t height, bool flip_y);
     ~ThreadCommandCreateTexture() override = default;
 
     void Execute() override;
 
-private:
+  private:
     Wrapper* m_wrapper;
     godot::Image::Format m_imageFormat;
     godot::PackedByteArray m_pixelData;

@@ -22,13 +22,14 @@ class Wrapper;
 
 class EnvironmentHandler
 {
-public:
+  public:
     EnvironmentHandler();
     ~EnvironmentHandler() = default;
 
     static bool Callback(uint32_t cmd, void* data);
 
-    void SetDirectories(const std::string& system_directory, const std::string& save_directory, const std::string& core_assets_directory);
+    void SetDirectories(const std::string& system_directory, const std::string& save_directory,
+                        const std::string& core_assets_directory);
 
     // Disk control (physical disc eject/swap). EMULATION THREAD ONLY, since these
     // call straight into the core's registered callbacks. Prefer the ext
@@ -127,7 +128,9 @@ public:
     int GetDiskControlKind() const
     {
         if (m_disk_control_ext_callback.get_num_images)
+        {
             return 2;
+        }
         return m_disk_control_callback.get_num_images ? 1 : 0;
     }
     /// Images and the one inserted; false without disk control.
@@ -136,15 +139,13 @@ public:
         if (m_disk_control_ext_callback.get_num_images)
         {
             count = m_disk_control_ext_callback.get_num_images();
-            index = m_disk_control_ext_callback.get_image_index
-                ? m_disk_control_ext_callback.get_image_index() : 0;
+            index = m_disk_control_ext_callback.get_image_index ? m_disk_control_ext_callback.get_image_index() : 0;
             return true;
         }
         if (m_disk_control_callback.get_num_images)
         {
             count = m_disk_control_callback.get_num_images();
-            index = m_disk_control_callback.get_image_index
-                ? m_disk_control_callback.get_image_index() : 0;
+            index = m_disk_control_callback.get_image_index ? m_disk_control_callback.get_image_index() : 0;
             return true;
         }
         return false;
@@ -154,7 +155,7 @@ public:
     // no such subsystem, which is how a stale or mistyped catalog entry surfaces.
     const SubsystemInfo* FindSubsystem(const std::string& ident) const;
 
-private:
+  private:
     static const uint32_t s_supported_vfs_version = 3;
 
     std::vector<SubsystemInfo> m_subsystems;

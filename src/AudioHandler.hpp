@@ -29,7 +29,7 @@ namespace Xenu
 {
 class AudioHandler
 {
-public:
+  public:
     static void SampleCallback(int16_t left, int16_t right);
     static size_t SampleBatchCallback(const int16_t* data, size_t frames);
 
@@ -210,8 +210,7 @@ public:
     /// SILENT block is never refused for want of a player, since the Wii U core
     /// stops offering a device for good at its first refusal and its owner may
     /// claim it a frame late.
-    bool PushControllerFrames(unsigned location, unsigned port, unsigned index,
-                              const int16_t* data, size_t frames);
+    bool PushControllerFrames(unsigned location, unsigned port, unsigned index, const int16_t* data, size_t frames);
 
     /// The voice device `index` on `port` at `location` plays on, or -1 until it
     /// has made a sound. GDScript positions it; it does not own it.
@@ -229,12 +228,11 @@ public:
     /// core started again is a new handler, and a rate change rebuilds the
     /// generator here). Null lets the device go back to the main stream. With
     /// the SDK the device has a voice of its own and the player is left alone.
-    void SetControllerPlayer(unsigned location, unsigned port, unsigned index,
-                             godot::AudioStreamPlayer3D* player);
+    void SetControllerPlayer(unsigned location, unsigned port, unsigned index, godot::AudioStreamPlayer3D* player);
     /// True while that device's sound goes to its owner's player (fallback path).
     bool IsControllerOnPlayer(unsigned location, unsigned port, unsigned index) const;
 
-private:
+  private:
     // --- fallback: Godot's own 3D panning -----------------------------------
     godot::Ref<godot::AudioStreamGenerator> m_audio_stream_generator = nullptr;
     godot::Ref<godot::AudioStreamGeneratorPlayback> m_audio_stream_generator_playback = nullptr;
@@ -258,9 +256,9 @@ private:
     /// of calling into freed memory.
     godot::Object* LiveMx() const;
     uint64_t m_mx_id = 0;
-    int    m_voice_l = -1;
-    int    m_voice_r = -1;
-    bool   m_use_sdk = false;
+    int m_voice_l = -1;
+    int m_voice_r = -1;
+    bool m_use_sdk = false;
 
     // --- surround -----------------------------------------------------------
     /// FL, FR, C, LFE, SL, SR -- the decoder's own output order. The first two
@@ -297,7 +295,7 @@ private:
     /// unless SetSurroundDiscrete engaged it.
     godot::Ref<godot::RefCounted> m_discrete;
     double m_mix_rate = 48000.0;
-    std::atomic<int> m_channel_mode{0};   ///< see SetChannelMode
+    std::atomic<int> m_channel_mode{0}; ///< see SetChannelMode
 
     /// A controller device's own voice. The id is written on the thread that runs
     /// the core's batch callback and read from GDScript, hence atomic; everything
@@ -347,12 +345,12 @@ private:
     const struct retro_resampler* m_resampler_backend = nullptr;
     double m_resample_ratio = 1.0;
 
-    std::vector<float> m_in_float;          ///< s16 -> float, interleaved
-    std::vector<float> m_out_float;         ///< resampled, interleaved
-    godot::PackedVector2Array m_push_buf;   ///< hoisted so pushing allocates once
+    std::vector<float> m_in_float;        ///< s16 -> float, interleaved
+    std::vector<float> m_out_float;       ///< resampled, interleaved
+    godot::PackedVector2Array m_push_buf; ///< hoisted so pushing allocates once
 
-    float    m_audio_buffer_capacity_sec = 0;
-    double   m_audio_sample_rate = 0.0;
+    float m_audio_buffer_capacity_sec = 0;
+    double m_audio_sample_rate = 0.0;
     uint32_t m_audio_buffer_total_frames = 0;
     /// Written by the audio callback (emulation thread) and read both there and by
     /// the main thread's HUD; atomic for the same reason m_frames_produced is.

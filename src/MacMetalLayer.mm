@@ -26,7 +26,9 @@ void* CreateMacMetalLayer(int width, int height)
 void DestroyMacMetalLayer(void* opaque_layer)
 {
     if (!opaque_layer)
+    {
         return;
+    }
 
     @autoreleasepool
     {

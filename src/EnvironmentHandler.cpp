@@ -25,10 +25,10 @@ using namespace godot;
 
 namespace Xenu
 {
-#define RETRO_ENVIRONMENT_RETROARCH_START_BLOCK 0x800000
-#define RETRO_ENVIRONMENT_SET_SAVE_STATE_IN_BACKGROUND (2 | RETRO_ENVIRONMENT_RETROARCH_START_BLOCK)
+#define RETRO_ENVIRONMENT_RETROARCH_START_BLOCK         0x800000
+#define RETRO_ENVIRONMENT_SET_SAVE_STATE_IN_BACKGROUND  (2 | RETRO_ENVIRONMENT_RETROARCH_START_BLOCK)
 #define RETRO_ENVIRONMENT_GET_CLEAR_ALL_THREAD_WAITS_CB (3 | RETRO_ENVIRONMENT_RETROARCH_START_BLOCK)
-#define RETRO_ENVIRONMENT_POLL_TYPE_OVERRIDE (4 | RETRO_ENVIRONMENT_RETROARCH_START_BLOCK)
+#define RETRO_ENVIRONMENT_POLL_TYPE_OVERRIDE            (4 | RETRO_ENVIRONMENT_RETROARCH_START_BLOCK)
 
 static retro_time_t retro_perf_get_time_usec()
 {
@@ -45,21 +45,13 @@ static retro_perf_tick_t retro_perf_get_counter()
     return cpu_features_get_perf_counter();
 }
 
-static void retro_perf_register(retro_perf_counter* counter)
-{
-}
+static void retro_perf_register(retro_perf_counter* counter) {}
 
-static void retro_perf_start(retro_perf_counter* counter)
-{
-}
+static void retro_perf_start(retro_perf_counter* counter) {}
 
-static void retro_perf_stop(retro_perf_counter* counter)
-{
-}
+static void retro_perf_stop(retro_perf_counter* counter) {}
 
-static void retro_perf_log()
-{
-}
+static void retro_perf_log() {}
 
 static bool runloop_clear_all_thread_waits(uint32_t clear_threads, void* data)
 {
@@ -75,6 +67,7 @@ static bool runloop_clear_all_thread_waits(uint32_t clear_threads, void* data)
     return true;
 }
 
+// clang-format off
 #define ENVIRONMENT_COMMANDS \
     X(RETRO_ENVIRONMENT_EXPERIMENTAL) \
     X(RETRO_ENVIRONMENT_PRIVATE) \
@@ -167,12 +160,15 @@ static bool runloop_clear_all_thread_waits(uint32_t clear_threads, void* data)
     X(RETRO_ENVIRONMENT_SET_SAVE_STATE_IN_BACKGROUND) \
     X(RETRO_ENVIRONMENT_GET_CLEAR_ALL_THREAD_WAITS_CB) \
     X(RETRO_ENVIRONMENT_POLL_TYPE_OVERRIDE)
+// clang-format on
 
 static std::string EnvironmentString(uint32_t cmd)
 {
     switch (cmd)
     {
-#define X(name) case name: return #name;
+#define X(name) \
+    case name: \
+        return #name;
         ENVIRONMENT_COMMANDS
 #undef X
     default:
@@ -183,12 +179,18 @@ static std::string EnvironmentString(uint32_t cmd)
 static bool EnvironmentNotImplemented(uint32_t cmd, bool log = true, bool default_returns = false)
 {
     if (!log)
+    {
         return default_returns;
+    }
 
     if (default_returns)
+    {
         LogWarning("Environment not implemented: " + EnvironmentString(cmd));
+    }
     else
+    {
         LogError("Environment not implemented: " + EnvironmentString(cmd));
+    }
     return default_returns;
 }
 
@@ -217,10 +219,14 @@ static libretro_vfs_implementation_file* VfsFileOpenLogged(const char* path, uns
         if (first)
         {
             if (file)
+            {
                 Log(std::string("VFS: core opened for writing ") + path +
                     ((mode & RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING) ? " (update)" : " (truncate)"));
+            }
             else
+            {
                 LogWarning(std::string("VFS: core failed to open for writing ") + path);
+            }
         }
     }
     else if (!file && path && (hints & RETRO_VFS_FILE_ACCESS_HINT_FREQUENT_ACCESS) == 0)
@@ -234,28 +240,25 @@ static libretro_vfs_implementation_file* VfsFileOpenLogged(const char* path, uns
 
 EnvironmentHandler::EnvironmentHandler()
 {
-    m_vfs_interface =
-    {
-        retro_vfs_file_get_path_impl,
-        VfsFileOpenLogged,
-        retro_vfs_file_close_impl,
-        retro_vfs_file_size_impl,
-        retro_vfs_file_tell_impl,
-        retro_vfs_file_seek_impl,
-        retro_vfs_file_read_impl,
-        retro_vfs_file_write_impl,
-        retro_vfs_file_flush_impl,
-        retro_vfs_file_remove_impl,
-        retro_vfs_file_rename_impl,
-        retro_vfs_file_truncate_impl,
-        retro_vfs_stat_impl,
-        retro_vfs_mkdir_impl,
-        retro_vfs_opendir_impl,
-        retro_vfs_readdir_impl,
-        retro_vfs_dirent_get_name_impl,
-        retro_vfs_dirent_is_dir_impl,
-        retro_vfs_closedir_impl
-    };    
+    m_vfs_interface = {retro_vfs_file_get_path_impl,
+                       VfsFileOpenLogged,
+                       retro_vfs_file_close_impl,
+                       retro_vfs_file_size_impl,
+                       retro_vfs_file_tell_impl,
+                       retro_vfs_file_seek_impl,
+                       retro_vfs_file_read_impl,
+                       retro_vfs_file_write_impl,
+                       retro_vfs_file_flush_impl,
+                       retro_vfs_file_remove_impl,
+                       retro_vfs_file_rename_impl,
+                       retro_vfs_file_truncate_impl,
+                       retro_vfs_stat_impl,
+                       retro_vfs_mkdir_impl,
+                       retro_vfs_opendir_impl,
+                       retro_vfs_readdir_impl,
+                       retro_vfs_dirent_get_name_impl,
+                       retro_vfs_dirent_is_dir_impl,
+                       retro_vfs_closedir_impl};
 }
 
 bool EnvironmentHandler::Callback(uint32_t cmd, void* data)
@@ -269,111 +272,201 @@ bool EnvironmentHandler::Callback(uint32_t cmd, void* data)
 
     switch (cmd)
     {
-    case RETRO_ENVIRONMENT_SET_ROTATION:                                        return data && instance->m_video_handler->SetRotation(*static_cast<uint32_t*>(data));
-    case RETRO_ENVIRONMENT_GET_OVERSCAN:                                        return instance->m_video_handler->GetOverscan(static_cast<bool*>(data));
-    case RETRO_ENVIRONMENT_GET_CAN_DUPE:                                        return instance->m_video_handler->GetCanDupe(static_cast<bool*>(data));
-    case RETRO_ENVIRONMENT_SET_MESSAGE:                                         return instance->m_message_handler->SetMessage(static_cast<const retro_message*>(data));
-    case RETRO_ENVIRONMENT_SHUTDOWN:                                            return instance->Shutdown();
-    case RETRO_ENVIRONMENT_SET_PERFORMANCE_LEVEL:                               return instance->m_environment_handler->SetPerformanceLevel(static_cast<uint32_t*>(data));
-    case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:                                return instance->m_environment_handler->GetSystemDirectory(static_cast<const char**>(data));
-    case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:                                    return instance->m_video_handler->SetPixelFormat(static_cast<const retro_pixel_format*>(data));
-    case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:                               return instance->m_input_handler->SetInputDescriptors(static_cast<const retro_input_descriptor*>(data));
-    case RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK:                               return instance->m_input_handler->SetKeyboardEventCallback(static_cast<const retro_keyboard_callback*>(data));
-    case RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE:                          return instance->m_environment_handler->SetDiskControlInterface(static_cast<const retro_disk_control_callback*>(data));
-    case RETRO_ENVIRONMENT_SET_HW_RENDER:                                       return instance->m_video_handler->SetHwRender(static_cast<retro_hw_render_callback*>(data));
-    case RETRO_ENVIRONMENT_GET_VARIABLE:                                        return instance->m_options_handler->GetVariable(static_cast<retro_variable*>(data));
-    case RETRO_ENVIRONMENT_SET_VARIABLES:                                       return instance->m_options_handler->SetVariables(static_cast<const retro_variable*>(data));
-    case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:                                 return instance->m_options_handler->GetVariableUpdate(static_cast<bool*>(data));
-    case RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME:                                 return instance->m_core->SetSupportsNoGame(static_cast<bool*>(data));
-    case RETRO_ENVIRONMENT_GET_LIBRETRO_PATH:                                   return instance->m_core->GetLibretroPath(static_cast<const char**>(data));
-    case RETRO_ENVIRONMENT_SET_FRAME_TIME_CALLBACK:                             return EnvironmentNotImplemented(cmd);
-    case RETRO_ENVIRONMENT_SET_AUDIO_CALLBACK:                                  return EnvironmentNotImplemented(cmd);
-    case RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE:                                return instance->m_input_handler->GetRumbleInterface(static_cast<retro_rumble_interface*>(data));
-    case RETRO_ENVIRONMENT_GET_INPUT_DEVICE_CAPABILITIES:                       return instance->m_input_handler->GetInputDeviceCapabilities(static_cast<uint32_t*>(data));
-    case RETRO_ENVIRONMENT_GET_SENSOR_INTERFACE:                                return instance->m_input_handler->GetSensorInterface(static_cast<retro_sensor_interface*>(data));
+    case RETRO_ENVIRONMENT_SET_ROTATION:
+        return data && instance->m_video_handler->SetRotation(*static_cast<uint32_t*>(data));
+    case RETRO_ENVIRONMENT_GET_OVERSCAN:
+        return instance->m_video_handler->GetOverscan(static_cast<bool*>(data));
+    case RETRO_ENVIRONMENT_GET_CAN_DUPE:
+        return instance->m_video_handler->GetCanDupe(static_cast<bool*>(data));
+    case RETRO_ENVIRONMENT_SET_MESSAGE:
+        return instance->m_message_handler->SetMessage(static_cast<const retro_message*>(data));
+    case RETRO_ENVIRONMENT_SHUTDOWN:
+        return instance->Shutdown();
+    case RETRO_ENVIRONMENT_SET_PERFORMANCE_LEVEL:
+        return instance->m_environment_handler->SetPerformanceLevel(static_cast<uint32_t*>(data));
+    case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
+        return instance->m_environment_handler->GetSystemDirectory(static_cast<const char**>(data));
+    case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
+        return instance->m_video_handler->SetPixelFormat(static_cast<const retro_pixel_format*>(data));
+    case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
+        return instance->m_input_handler->SetInputDescriptors(static_cast<const retro_input_descriptor*>(data));
+    case RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK:
+        return instance->m_input_handler->SetKeyboardEventCallback(static_cast<const retro_keyboard_callback*>(data));
+    case RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE:
+        return instance->m_environment_handler->SetDiskControlInterface(
+            static_cast<const retro_disk_control_callback*>(data));
+    case RETRO_ENVIRONMENT_SET_HW_RENDER:
+        return instance->m_video_handler->SetHwRender(static_cast<retro_hw_render_callback*>(data));
+    case RETRO_ENVIRONMENT_GET_VARIABLE:
+        return instance->m_options_handler->GetVariable(static_cast<retro_variable*>(data));
+    case RETRO_ENVIRONMENT_SET_VARIABLES:
+        return instance->m_options_handler->SetVariables(static_cast<const retro_variable*>(data));
+    case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
+        return instance->m_options_handler->GetVariableUpdate(static_cast<bool*>(data));
+    case RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME:
+        return instance->m_core->SetSupportsNoGame(static_cast<bool*>(data));
+    case RETRO_ENVIRONMENT_GET_LIBRETRO_PATH:
+        return instance->m_core->GetLibretroPath(static_cast<const char**>(data));
+    case RETRO_ENVIRONMENT_SET_FRAME_TIME_CALLBACK:
+        return EnvironmentNotImplemented(cmd);
+    case RETRO_ENVIRONMENT_SET_AUDIO_CALLBACK:
+        return EnvironmentNotImplemented(cmd);
+    case RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE:
+        return instance->m_input_handler->GetRumbleInterface(static_cast<retro_rumble_interface*>(data));
+    case RETRO_ENVIRONMENT_GET_INPUT_DEVICE_CAPABILITIES:
+        return instance->m_input_handler->GetInputDeviceCapabilities(static_cast<uint32_t*>(data));
+    case RETRO_ENVIRONMENT_GET_SENSOR_INTERFACE:
+        return instance->m_input_handler->GetSensorInterface(static_cast<retro_sensor_interface*>(data));
     // Both spellings, as for the link interface: the number is still experimental.
     case RETRO_ENVIRONMENT_GET_CAMERA_INTERFACE:
-    case RETRO_ENVIRONMENT_GET_CAMERA_INTERFACE & ~RETRO_ENVIRONMENT_EXPERIMENTAL: return instance->m_camera_handler->GetCameraInterface(static_cast<retro_camera_callback*>(data));
-    case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:                                   return instance->m_log_handler->GetLogInterface(static_cast<retro_log_callback*>(data));
-    case RETRO_ENVIRONMENT_GET_PERF_INTERFACE:                                  return instance->m_environment_handler->GetPerfInterface(static_cast<retro_perf_callback*>(data));
-    case RETRO_ENVIRONMENT_GET_LOCATION_INTERFACE:                              return EnvironmentNotImplemented(cmd);
-    case RETRO_ENVIRONMENT_GET_CORE_ASSETS_DIRECTORY:                           return instance->m_environment_handler->GetCoreAssetsDirectory(static_cast<const char**>(data));
-    case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:                                  return instance->m_environment_handler->GetSaveDirectory(static_cast<const char**>(data));
-    case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO:                                  return instance->m_environment_handler->SetSystemAvInfo(static_cast<const retro_system_av_info*>(data));
-    case RETRO_ENVIRONMENT_SET_PROC_ADDRESS_CALLBACK:                           return EnvironmentNotImplemented(cmd);
-    case RETRO_ENVIRONMENT_SET_SUBSYSTEM_INFO:                                  return instance->m_environment_handler->SetSubsystemInfo(static_cast<const retro_subsystem_info*>(data));
-    case RETRO_ENVIRONMENT_SET_CONTROLLER_INFO:                                 return instance->m_input_handler->SetControllerInfo(static_cast<const retro_controller_info*>(data));
-    case RETRO_ENVIRONMENT_SET_MEMORY_MAPS:                                     return instance->m_environment_handler->SetMemoryMaps(static_cast<const retro_memory_map*>(data));
-    case RETRO_ENVIRONMENT_SET_GEOMETRY:                                        return instance->SetGeometry(static_cast<const retro_game_geometry*>(data));
-    case RETRO_ENVIRONMENT_GET_USERNAME:                                        return instance->m_environment_handler->GetUsername(static_cast<const char**>(data));
-    case RETRO_ENVIRONMENT_GET_LANGUAGE:                                        return instance->m_environment_handler->GetLanguage(static_cast<retro_language*>(data));
+    case RETRO_ENVIRONMENT_GET_CAMERA_INTERFACE & ~RETRO_ENVIRONMENT_EXPERIMENTAL:
+        return instance->m_camera_handler->GetCameraInterface(static_cast<retro_camera_callback*>(data));
+    case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
+        return instance->m_log_handler->GetLogInterface(static_cast<retro_log_callback*>(data));
+    case RETRO_ENVIRONMENT_GET_PERF_INTERFACE:
+        return instance->m_environment_handler->GetPerfInterface(static_cast<retro_perf_callback*>(data));
+    case RETRO_ENVIRONMENT_GET_LOCATION_INTERFACE:
+        return EnvironmentNotImplemented(cmd);
+    case RETRO_ENVIRONMENT_GET_CORE_ASSETS_DIRECTORY:
+        return instance->m_environment_handler->GetCoreAssetsDirectory(static_cast<const char**>(data));
+    case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
+        return instance->m_environment_handler->GetSaveDirectory(static_cast<const char**>(data));
+    case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO:
+        return instance->m_environment_handler->SetSystemAvInfo(static_cast<const retro_system_av_info*>(data));
+    case RETRO_ENVIRONMENT_SET_PROC_ADDRESS_CALLBACK:
+        return EnvironmentNotImplemented(cmd);
+    case RETRO_ENVIRONMENT_SET_SUBSYSTEM_INFO:
+        return instance->m_environment_handler->SetSubsystemInfo(static_cast<const retro_subsystem_info*>(data));
+    case RETRO_ENVIRONMENT_SET_CONTROLLER_INFO:
+        return instance->m_input_handler->SetControllerInfo(static_cast<const retro_controller_info*>(data));
+    case RETRO_ENVIRONMENT_SET_MEMORY_MAPS:
+        return instance->m_environment_handler->SetMemoryMaps(static_cast<const retro_memory_map*>(data));
+    case RETRO_ENVIRONMENT_SET_GEOMETRY:
+        return instance->SetGeometry(static_cast<const retro_game_geometry*>(data));
+    case RETRO_ENVIRONMENT_GET_USERNAME:
+        return instance->m_environment_handler->GetUsername(static_cast<const char**>(data));
+    case RETRO_ENVIRONMENT_GET_LANGUAGE:
+        return instance->m_environment_handler->GetLanguage(static_cast<retro_language*>(data));
     // Optional per-frame optimization (core renders straight into our framebuffer);
     // we don't provide one, so return false WITHOUT logging: the core falls back
     // to its own buffer + video_refresh, and cores poll this every frame (spam).
-    case RETRO_ENVIRONMENT_GET_CURRENT_SOFTWARE_FRAMEBUFFER:                    return EnvironmentNotImplemented(cmd, false);
+    case RETRO_ENVIRONMENT_GET_CURRENT_SOFTWARE_FRAMEBUFFER:
+        return EnvironmentNotImplemented(cmd, false);
     case RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE:
     {
         auto** out = static_cast<const retro_hw_render_interface**>(data);
         *out = instance->m_video_handler->GetHwRenderInterface();
         return (*out != nullptr);
     }
-    case RETRO_ENVIRONMENT_SET_SUPPORT_ACHIEVEMENTS:                            return instance->m_environment_handler->SetSupportAchievements(static_cast<bool*>(data));
+    case RETRO_ENVIRONMENT_SET_SUPPORT_ACHIEVEMENTS:
+        return instance->m_environment_handler->SetSupportAchievements(static_cast<bool*>(data));
     case RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE:
     {
         auto* iface = static_cast<retro_hw_render_context_negotiation_interface_vulkan*>(data);
         instance->m_video_handler->SetNegotiationInterface(iface);
         return true;
     }
-    case RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS:                            return EnvironmentNotImplemented(cmd);
-    case RETRO_ENVIRONMENT_SET_HW_SHARED_CONTEXT:                               return instance->m_video_handler->SetSharedContext();
-    case RETRO_ENVIRONMENT_GET_VFS_INTERFACE:                                   return instance->m_environment_handler->GetVfsInterface(static_cast<retro_vfs_interface_info*>(data));
-    case RETRO_ENVIRONMENT_GET_LED_INTERFACE:                                   return instance->m_environment_handler->GetLedInterface(static_cast<retro_led_interface*>(data));
-    case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE:                              return instance->m_environment_handler->GetAudioVideoEnable(static_cast<retro_av_enable_flags*>(data));
-    case RETRO_ENVIRONMENT_GET_MIDI_INTERFACE:                                  return EnvironmentNotImplemented(cmd);
-    case RETRO_ENVIRONMENT_GET_FASTFORWARDING:                                  return instance->m_environment_handler->GetFastForwarding(static_cast<bool*>(data));
-    case RETRO_ENVIRONMENT_GET_TARGET_REFRESH_RATE:                             return EnvironmentNotImplemented(cmd);
-    case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS:                                  return instance->m_input_handler->GetInputBitmasks(static_cast<bool*>(data));
-    case RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION:                            return instance->m_options_handler->GetCoreOptionsVersion(static_cast<uint32_t*>(data));
-    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS:                                    return instance->m_options_handler->SetCoreOptions(static_cast<const retro_core_option_definition*>(data));
-    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_INTL:                               return instance->m_options_handler->SetCoreOptions(static_cast<const retro_core_options_intl*>(data));
-    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY:                            return EnvironmentNotImplemented(cmd);
-    case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER:                             return instance->m_video_handler->GetPreferredHwRender(static_cast<retro_hw_context_type*>(data));
-    case RETRO_ENVIRONMENT_GET_DISK_CONTROL_INTERFACE_VERSION:                  return instance->m_environment_handler->GetDiskControlInterfaceVersion(static_cast<uint32_t*>(data));
-    case RETRO_ENVIRONMENT_SET_DISK_CONTROL_EXT_INTERFACE:                      return instance->m_environment_handler->SetDiskControlExtInterface(static_cast<const retro_disk_control_ext_callback*>(data));
-    case RETRO_ENVIRONMENT_GET_MESSAGE_INTERFACE_VERSION:                       return instance->m_message_handler->GetMessageInterfaceVersion(static_cast<uint32_t*>(data));
-    case RETRO_ENVIRONMENT_SET_MESSAGE_EXT:                                     return instance->m_message_handler->SetMessageExt(static_cast<const retro_message_ext*>(data));
-    case RETRO_ENVIRONMENT_GET_INPUT_MAX_USERS:                                 return EnvironmentNotImplemented(cmd);
-    case RETRO_ENVIRONMENT_SET_AUDIO_BUFFER_STATUS_CALLBACK:                    return instance->m_audio_handler->SetAudioBufferStatusCallback(static_cast<const retro_audio_buffer_status_callback*>(data));
-    case RETRO_ENVIRONMENT_SET_MINIMUM_AUDIO_LATENCY:                           return instance->m_audio_handler->SetMinimumAudioLatency(static_cast<const uint32_t*>(data));
-    case RETRO_ENVIRONMENT_SET_FASTFORWARDING_OVERRIDE:                         return EnvironmentNotImplemented(cmd);
-    case RETRO_ENVIRONMENT_SET_CONTENT_INFO_OVERRIDE:                           return EnvironmentNotImplemented(cmd);
-    case RETRO_ENVIRONMENT_GET_GAME_INFO_EXT:                                   return EnvironmentNotImplemented(cmd);
-    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2:                                 return instance->m_options_handler->SetCoreOptionsV2(static_cast<const retro_core_options_v2*>(data));
-    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2_INTL:                            return instance->m_options_handler->SetCoreOptionsV2Intl(static_cast<const retro_core_options_v2_intl*>(data));
-    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK:            return instance->m_options_handler->SetCoreOptionsUpdateDisplayCallback(static_cast<const retro_core_options_update_display_callback*>(data));
-    case RETRO_ENVIRONMENT_SET_VARIABLE:                                        return instance->m_options_handler->SetVariable(static_cast<const retro_variable*>(data));
-    case RETRO_ENVIRONMENT_GET_THROTTLE_STATE:                                  return instance->m_environment_handler->GetThrottleState(static_cast<retro_throttle_state*>(data));
-    case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT:                               return instance->m_environment_handler->GetSavestateContext(static_cast<int*>(data), instance);
+    case RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS:
+        return EnvironmentNotImplemented(cmd);
+    case RETRO_ENVIRONMENT_SET_HW_SHARED_CONTEXT:
+        return instance->m_video_handler->SetSharedContext();
+    case RETRO_ENVIRONMENT_GET_VFS_INTERFACE:
+        return instance->m_environment_handler->GetVfsInterface(static_cast<retro_vfs_interface_info*>(data));
+    case RETRO_ENVIRONMENT_GET_LED_INTERFACE:
+        return instance->m_environment_handler->GetLedInterface(static_cast<retro_led_interface*>(data));
+    case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE:
+        return instance->m_environment_handler->GetAudioVideoEnable(static_cast<retro_av_enable_flags*>(data));
+    case RETRO_ENVIRONMENT_GET_MIDI_INTERFACE:
+        return EnvironmentNotImplemented(cmd);
+    case RETRO_ENVIRONMENT_GET_FASTFORWARDING:
+        return instance->m_environment_handler->GetFastForwarding(static_cast<bool*>(data));
+    case RETRO_ENVIRONMENT_GET_TARGET_REFRESH_RATE:
+        return EnvironmentNotImplemented(cmd);
+    case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS:
+        return instance->m_input_handler->GetInputBitmasks(static_cast<bool*>(data));
+    case RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION:
+        return instance->m_options_handler->GetCoreOptionsVersion(static_cast<uint32_t*>(data));
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS:
+        return instance->m_options_handler->SetCoreOptions(static_cast<const retro_core_option_definition*>(data));
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_INTL:
+        return instance->m_options_handler->SetCoreOptions(static_cast<const retro_core_options_intl*>(data));
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY:
+        return EnvironmentNotImplemented(cmd);
+    case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER:
+        return instance->m_video_handler->GetPreferredHwRender(static_cast<retro_hw_context_type*>(data));
+    case RETRO_ENVIRONMENT_GET_DISK_CONTROL_INTERFACE_VERSION:
+        return instance->m_environment_handler->GetDiskControlInterfaceVersion(static_cast<uint32_t*>(data));
+    case RETRO_ENVIRONMENT_SET_DISK_CONTROL_EXT_INTERFACE:
+        return instance->m_environment_handler->SetDiskControlExtInterface(
+            static_cast<const retro_disk_control_ext_callback*>(data));
+    case RETRO_ENVIRONMENT_GET_MESSAGE_INTERFACE_VERSION:
+        return instance->m_message_handler->GetMessageInterfaceVersion(static_cast<uint32_t*>(data));
+    case RETRO_ENVIRONMENT_SET_MESSAGE_EXT:
+        return instance->m_message_handler->SetMessageExt(static_cast<const retro_message_ext*>(data));
+    case RETRO_ENVIRONMENT_GET_INPUT_MAX_USERS:
+        return EnvironmentNotImplemented(cmd);
+    case RETRO_ENVIRONMENT_SET_AUDIO_BUFFER_STATUS_CALLBACK:
+        return instance->m_audio_handler->SetAudioBufferStatusCallback(
+            static_cast<const retro_audio_buffer_status_callback*>(data));
+    case RETRO_ENVIRONMENT_SET_MINIMUM_AUDIO_LATENCY:
+        return instance->m_audio_handler->SetMinimumAudioLatency(static_cast<const uint32_t*>(data));
+    case RETRO_ENVIRONMENT_SET_FASTFORWARDING_OVERRIDE:
+        return EnvironmentNotImplemented(cmd);
+    case RETRO_ENVIRONMENT_SET_CONTENT_INFO_OVERRIDE:
+        return EnvironmentNotImplemented(cmd);
+    case RETRO_ENVIRONMENT_GET_GAME_INFO_EXT:
+        return EnvironmentNotImplemented(cmd);
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2:
+        return instance->m_options_handler->SetCoreOptionsV2(static_cast<const retro_core_options_v2*>(data));
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2_INTL:
+        return instance->m_options_handler->SetCoreOptionsV2Intl(static_cast<const retro_core_options_v2_intl*>(data));
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK:
+        return instance->m_options_handler->SetCoreOptionsUpdateDisplayCallback(
+            static_cast<const retro_core_options_update_display_callback*>(data));
+    case RETRO_ENVIRONMENT_SET_VARIABLE:
+        return instance->m_options_handler->SetVariable(static_cast<const retro_variable*>(data));
+    case RETRO_ENVIRONMENT_GET_THROTTLE_STATE:
+        return instance->m_environment_handler->GetThrottleState(static_cast<retro_throttle_state*>(data));
+    case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT:
+        return instance->m_environment_handler->GetSavestateContext(static_cast<int*>(data), instance);
     case RETRO_ENVIRONMENT_GET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_SUPPORT:
     {
         auto* s = static_cast<retro_hw_render_context_negotiation_interface*>(data);
-        s->interface_type    = RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_VULKAN;
+        s->interface_type = RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_VULKAN;
         s->interface_version = RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_VULKAN_VERSION;
         return true;
     }
-    case RETRO_ENVIRONMENT_GET_JIT_CAPABLE:                                     return EnvironmentNotImplemented(cmd);
-    case RETRO_ENVIRONMENT_GET_MICROPHONE_INTERFACE:                            return instance->m_microphone_handler->GetMicrophoneInterface(static_cast<retro_microphone_interface*>(data));
-    case RETRO_ENVIRONMENT_GET_DEVICE_POWER:                                    return EnvironmentNotImplemented(cmd);
-    case RETRO_ENVIRONMENT_SET_NETPACKET_INTERFACE:                             return EnvironmentNotImplemented(cmd);
-    case RETRO_ENVIRONMENT_GET_LINK_INTERFACE:                                   return LinkCoordinator::Get().Environment(instance, static_cast<retro_link_interface*>(data));
-    case RETRO_ENVIRONMENT_GET_TRANSFER_PAK_INTERFACE:                           return instance->m_environment_handler->GetTransferPakInterface(static_cast<retro_transfer_pak_interface*>(data), instance);
-    case RETRO_ENVIRONMENT_GET_CONTROLLER_AUDIO_INTERFACE:                       return instance->m_environment_handler->GetControllerAudioInterface(static_cast<retro_controller_audio_interface*>(data), instance);
-    case RETRO_ENVIRONMENT_GET_CONTROLLER_DISPLAY_INTERFACE:                     return instance->m_environment_handler->GetControllerDisplayInterface(static_cast<retro_controller_display_interface*>(data), instance);
-    case RETRO_ENVIRONMENT_SET_VIDEO_VIEWS:                                      return instance->m_video_handler->SetVideoViews(static_cast<const retro_video_views*>(data));
-    case RETRO_ENVIRONMENT_GET_VIDEO_VIEWS_STATUS:                               return instance->m_video_handler->GetVideoViewsStatus(static_cast<unsigned*>(data));
-    case RETRO_ENVIRONMENT_GET_DEVICE_DISPLAY_INTERFACE:                         return instance->m_environment_handler->GetDeviceDisplayInterface(static_cast<retro_device_display_interface*>(data), instance);
-    case RETRO_ENVIRONMENT_SET_ACCESSORY_INTERFACE:                        return instance->m_environment_handler->SetAccessoryInterface(static_cast<const retro_accessory_interface*>(data), instance);
-    case RETRO_ENVIRONMENT_GET_NFC_INTERFACE:                                    return instance->m_environment_handler->GetNfcInterface(static_cast<retro_nfc_interface*>(data));
+    case RETRO_ENVIRONMENT_GET_JIT_CAPABLE:
+        return EnvironmentNotImplemented(cmd);
+    case RETRO_ENVIRONMENT_GET_MICROPHONE_INTERFACE:
+        return instance->m_microphone_handler->GetMicrophoneInterface(static_cast<retro_microphone_interface*>(data));
+    case RETRO_ENVIRONMENT_GET_DEVICE_POWER:
+        return EnvironmentNotImplemented(cmd);
+    case RETRO_ENVIRONMENT_SET_NETPACKET_INTERFACE:
+        return EnvironmentNotImplemented(cmd);
+    case RETRO_ENVIRONMENT_GET_LINK_INTERFACE:
+        return LinkCoordinator::Get().Environment(instance, static_cast<retro_link_interface*>(data));
+    case RETRO_ENVIRONMENT_GET_TRANSFER_PAK_INTERFACE:
+        return instance->m_environment_handler->GetTransferPakInterface(
+            static_cast<retro_transfer_pak_interface*>(data), instance);
+    case RETRO_ENVIRONMENT_GET_CONTROLLER_AUDIO_INTERFACE:
+        return instance->m_environment_handler->GetControllerAudioInterface(
+            static_cast<retro_controller_audio_interface*>(data), instance);
+    case RETRO_ENVIRONMENT_GET_CONTROLLER_DISPLAY_INTERFACE:
+        return instance->m_environment_handler->GetControllerDisplayInterface(
+            static_cast<retro_controller_display_interface*>(data), instance);
+    case RETRO_ENVIRONMENT_SET_VIDEO_VIEWS:
+        return instance->m_video_handler->SetVideoViews(static_cast<const retro_video_views*>(data));
+    case RETRO_ENVIRONMENT_GET_VIDEO_VIEWS_STATUS:
+        return instance->m_video_handler->GetVideoViewsStatus(static_cast<unsigned*>(data));
+    case RETRO_ENVIRONMENT_GET_DEVICE_DISPLAY_INTERFACE:
+        return instance->m_environment_handler->GetDeviceDisplayInterface(
+            static_cast<retro_device_display_interface*>(data), instance);
+    case RETRO_ENVIRONMENT_SET_ACCESSORY_INTERFACE:
+        return instance->m_environment_handler->SetAccessoryInterface(
+            static_cast<const retro_accessory_interface*>(data), instance);
+    case RETRO_ENVIRONMENT_GET_NFC_INTERFACE:
+        return instance->m_environment_handler->GetNfcInterface(static_cast<retro_nfc_interface*>(data));
     // Ids 0-31: the input word is 32 bits (InputHandler::m_joypad_buttons), and a
     // core reads past the RetroPad's sixteen only after asking (JoypadIdCount.hpp).
     // XENU_NO_JOYPAD_ID_COUNT=1 refuses it as RetroArch does: a probe's control leg.
@@ -381,7 +474,9 @@ bool EnvironmentHandler::Callback(uint32_t cmd, void* data)
     {
         const char* off = std::getenv("XENU_NO_JOYPAD_ID_COUNT");
         if (!data || (off && *off && *off != '0'))
+        {
             return false;
+        }
         *static_cast<unsigned*>(data) = 32;
         return true;
     }
@@ -390,25 +485,34 @@ bool EnvironmentHandler::Callback(uint32_t cmd, void* data)
     case RETRO_ENVIRONMENT_GET_N64_SAVE_REGIONS:
     {
         if (!data)
+        {
             return false;
+        }
         bool owns = instance->OwnsSaveRegion(RETRO_MEMORY_N64_DD_DISK);
         *static_cast<bool*>(data) = owns;
         Log(std::string("N64: 64DD disk save kept by the ") + (owns ? "frontend" : "core"));
         return true;
     }
-    case RETRO_ENVIRONMENT_GET_PLAYLIST_DIRECTORY:                              return EnvironmentNotImplemented(cmd);
-    case RETRO_ENVIRONMENT_GET_FILE_BROWSER_START_DIRECTORY:                    return EnvironmentNotImplemented(cmd);
+    case RETRO_ENVIRONMENT_GET_PLAYLIST_DIRECTORY:
+        return EnvironmentNotImplemented(cmd);
+    case RETRO_ENVIRONMENT_GET_FILE_BROWSER_START_DIRECTORY:
+        return EnvironmentNotImplemented(cmd);
     // custom environment commands
-    case RETRO_ENVIRONMENT_SET_SAVE_STATE_IN_BACKGROUND:                        return EnvironmentNotImplemented(cmd);
-    case RETRO_ENVIRONMENT_GET_CLEAR_ALL_THREAD_WAITS_CB:                       return instance->m_environment_handler->GetClearAllThreadWaitsCb(static_cast<retro_environment_t*>(data));
-    case RETRO_ENVIRONMENT_POLL_TYPE_OVERRIDE:                                  return EnvironmentNotImplemented(cmd);
-    default:                                                                    return EnvironmentUnknown(cmd);
+    case RETRO_ENVIRONMENT_SET_SAVE_STATE_IN_BACKGROUND:
+        return EnvironmentNotImplemented(cmd);
+    case RETRO_ENVIRONMENT_GET_CLEAR_ALL_THREAD_WAITS_CB:
+        return instance->m_environment_handler->GetClearAllThreadWaitsCb(static_cast<retro_environment_t*>(data));
+    case RETRO_ENVIRONMENT_POLL_TYPE_OVERRIDE:
+        return EnvironmentNotImplemented(cmd);
+    default:
+        return EnvironmentUnknown(cmd);
     }
 
     return true;
 }
 
-void EnvironmentHandler::SetDirectories(const std::string& system_directory, const std::string& save_directory, const std::string& core_assets_directory)
+void EnvironmentHandler::SetDirectories(const std::string& system_directory, const std::string& save_directory,
+                                        const std::string& core_assets_directory)
 {
     m_system_directory = system_directory;
     m_save_directory = save_directory;
@@ -418,7 +522,9 @@ void EnvironmentHandler::SetDirectories(const std::string& system_directory, con
 bool EnvironmentHandler::SetPerformanceLevel(uint32_t* level)
 {
     if (!level)
+    {
         return true;
+    }
 
     m_performance_level = *static_cast<uint32_t*>(level);
     return true;
@@ -518,7 +624,9 @@ bool EnvironmentHandler::SetDiskControlInterface(const retro_disk_control_callba
 bool EnvironmentHandler::GetPerfInterface(retro_perf_callback* callback)
 {
     if (!callback)
+    {
         return true;
+    }
 
     callback->get_time_usec = retro_perf_get_time_usec;
     callback->get_cpu_features = retro_get_cpu_features;
@@ -545,7 +653,9 @@ bool EnvironmentHandler::SetSubsystemInfo(const retro_subsystem_info* subsystem_
 
     // Publishing nothing is a valid answer, not a failure.
     if (!subsystem_info)
+    {
         return true;
+    }
 
     // The outer array is terminated by a null desc, the same shape
     // SET_CONTROLLER_INFO uses. num_roms and num_memory are counts WITHIN an
@@ -600,8 +710,8 @@ bool EnvironmentHandler::SetSubsystemInfo(const retro_subsystem_info* subsystem_
             }
         }
 
-        Log("Subsystem '" + entry.ident + "' (" + entry.desc + "): "
-            + std::to_string(entry.roms.size()) + " rom(s), id=" + std::to_string(entry.id));
+        Log("Subsystem '" + entry.ident + "' (" + entry.desc + "): " + std::to_string(entry.roms.size()) +
+            " rom(s), id=" + std::to_string(entry.id));
 
         m_subsystems.emplace_back(std::move(entry));
     }
@@ -617,7 +727,9 @@ const EnvironmentHandler::SubsystemInfo* EnvironmentHandler::FindSubsystem(const
     for (const SubsystemInfo& entry : m_subsystems)
     {
         if (entry.ident == ident)
+        {
             return &entry;
+        }
     }
 
     return nullptr;
@@ -630,7 +742,9 @@ bool EnvironmentHandler::SetMemoryMaps(const retro_memory_map* memory_maps)
     {
         wrapper->SetMemoryDescriptors(memory_maps);
         if (RetroAchievements* ra = RetroAchievements::GetSingleton())
+        {
             ra->RefreshMemory(wrapper);
+        }
     }
     return true;
 }
@@ -638,14 +752,18 @@ bool EnvironmentHandler::SetMemoryMaps(const retro_memory_map* memory_maps)
 bool EnvironmentHandler::GetUsername(const char** username) const
 {
     if (username)
+    {
         *username = Wrapper::GetCurrentThreadWrapper()->m_username.c_str();
+    }
     return true;
 }
 
 bool EnvironmentHandler::GetLanguage(retro_language* language) const
 {
     if (language)
+    {
         *language = static_cast<retro_language>(Wrapper::GetLanguage());
+    }
     return true;
 }
 
@@ -655,11 +773,15 @@ bool EnvironmentHandler::SetSupportAchievements(bool* support)
     // say "no" is recorded as saying nothing at all. The callback exists to opt
     // OUT; a core that never calls it is assumed to support achievements.
     if (support == nullptr)
+    {
         return false;
+    }
 
     Wrapper* wrapper = Wrapper::GetCurrentThreadWrapper();
     if (wrapper)
+    {
         wrapper->SetSupportsAchievements(*support);
+    }
 
     Log(std::string("Achievements: core reports ") + (*support ? "supported" : "unsupported"));
     return true;
@@ -675,12 +797,13 @@ bool EnvironmentHandler::GetVfsInterface(retro_vfs_interface_info* vfs_interface
 
     if (vfs_interface_info->required_interface_version > s_supported_vfs_version)
     {
-        LogError("Requested VFS interface not implemented: " + std::to_string(vfs_interface_info->required_interface_version));
+        LogError("Requested VFS interface not implemented: " +
+                 std::to_string(vfs_interface_info->required_interface_version));
         return false;
     }
 
     vfs_interface_info->required_interface_version = s_supported_vfs_version;
-    vfs_interface_info->iface                      = &m_vfs_interface;
+    vfs_interface_info->iface = &m_vfs_interface;
 
     return true;
 }
@@ -688,28 +811,36 @@ bool EnvironmentHandler::GetVfsInterface(retro_vfs_interface_info* vfs_interface
 bool EnvironmentHandler::GetLedInterface(retro_led_interface* led_interface)
 {
     if (led_interface)
+    {
         led_interface->set_led_state = Wrapper::LedInterfaceSetLedState;
+    }
     return true;
 }
 
 bool EnvironmentHandler::GetAudioVideoEnable(retro_av_enable_flags* audio_video_enable)
 {
     if (audio_video_enable)
+    {
         *audio_video_enable = static_cast<retro_av_enable_flags>(RETRO_AV_ENABLE_AUDIO | RETRO_AV_ENABLE_VIDEO);
+    }
     return true;
 }
 
 bool EnvironmentHandler::GetFastForwarding(bool* fast_forwarding)
 {
     if (fast_forwarding)
+    {
         *fast_forwarding = false;
+    }
     return true;
 }
 
 bool EnvironmentHandler::GetDiskControlInterfaceVersion(uint32_t* version)
 {
     if (version)
+    {
         *version = 1;
+    }
     return true;
 }
 
@@ -731,34 +862,45 @@ bool EnvironmentHandler::SetDiskControlExtInterface(const retro_disk_control_ext
 
 bool EnvironmentHandler::HasDiskControl() const
 {
-    return m_disk_control_ext_callback.set_eject_state != nullptr
-        || m_disk_control_callback.set_eject_state != nullptr;
+    return m_disk_control_ext_callback.set_eject_state != nullptr || m_disk_control_callback.set_eject_state != nullptr;
 }
 
 bool EnvironmentHandler::GetDiskEjected() const
 {
     if (m_disk_control_ext_callback.get_eject_state)
+    {
         return m_disk_control_ext_callback.get_eject_state();
+    }
     if (m_disk_control_callback.get_eject_state)
+    {
         return m_disk_control_callback.get_eject_state();
+    }
     return false;
 }
 
 uint32_t EnvironmentHandler::GetDiskImageIndex() const
 {
     if (m_disk_control_ext_callback.get_image_index)
+    {
         return m_disk_control_ext_callback.get_image_index();
+    }
     if (m_disk_control_callback.get_image_index)
+    {
         return m_disk_control_callback.get_image_index();
+    }
     return 0;
 }
 
 uint32_t EnvironmentHandler::GetDiskImageCount() const
 {
     if (m_disk_control_ext_callback.get_num_images)
+    {
         return m_disk_control_ext_callback.get_num_images();
+    }
     if (m_disk_control_callback.get_num_images)
+    {
         return m_disk_control_callback.get_num_images();
+    }
     return 0;
 }
 
@@ -766,18 +908,26 @@ bool EnvironmentHandler::SetDiskEjected(bool ejected)
 {
     bool ok = false;
     if (m_disk_control_ext_callback.set_eject_state)
+    {
         ok = m_disk_control_ext_callback.set_eject_state(ejected);
+    }
     else if (m_disk_control_callback.set_eject_state)
+    {
         ok = m_disk_control_callback.set_eject_state(ejected);
+    }
     else
     {
         LogWarning("Disk control: core has no set_eject_state");
         return false;
     }
     if (ok)
+    {
         Log(std::string("Disk control: tray ") + (ejected ? "opened" : "closed"));
+    }
     else
+    {
         LogWarning(std::string("Disk control: core refused to ") + (ejected ? "open" : "close") + " the tray");
+    }
     return ok;
 }
 
@@ -785,20 +935,28 @@ bool EnvironmentHandler::SetDiskImageIndex(uint32_t index)
 {
     bool ok = false;
     if (m_disk_control_ext_callback.set_image_index)
+    {
         ok = m_disk_control_ext_callback.set_image_index(index);
+    }
     else if (m_disk_control_callback.set_image_index)
+    {
         ok = m_disk_control_callback.set_image_index(index);
+    }
     else
     {
         LogWarning("Disk control: core has no set_image_index");
         return false;
     }
     if (ok)
-        Log("Disk control: image index " + std::to_string(index) + " of " +
-            std::to_string(GetDiskImageCount()) + " selected");
+    {
+        Log("Disk control: image index " + std::to_string(index) + " of " + std::to_string(GetDiskImageCount()) +
+            " selected");
+    }
     else
-        LogWarning("Disk control: core refused image index " + std::to_string(index) +
-                   " (" + std::to_string(GetDiskImageCount()) + " images)");
+    {
+        LogWarning("Disk control: core refused image index " + std::to_string(index) + " (" +
+                   std::to_string(GetDiskImageCount()) + " images)");
+    }
     return ok;
 }
 
@@ -808,7 +966,7 @@ bool EnvironmentHandler::ReplaceDiskImage(uint32_t index, const std::string& pat
     // what RetroArch's "Load New Disc" sends for such cores).
     // Native separators, as the content path at load (NativeContentPath).
     const std::string core_path = Xenu::NativeContentPath(path);
-    retro_game_info info = { core_path.c_str(), nullptr, 0, nullptr };
+    retro_game_info info = {core_path.c_str(), nullptr, 0, nullptr};
     // A machine started with no disk (from a cartridge, a tape, or nothing) has an
     // empty image list, and a core refuses to replace an index it does not have:
     // add the slot first, as RetroArch's "Append Disc" does.
@@ -825,8 +983,8 @@ bool EnvironmentHandler::ReplaceDiskImage(uint32_t index, const std::string& pat
     if (index >= count)
     {
         const retro_add_image_index_t add = m_disk_control_ext_callback.add_image_index
-            ? m_disk_control_ext_callback.add_image_index
-            : m_disk_control_callback.add_image_index;
+                                                ? m_disk_control_ext_callback.add_image_index
+                                                : m_disk_control_callback.add_image_index;
         if (!add || !add())
         {
             LogWarning("Disk control: no image " + std::to_string(index) + " of " + std::to_string(count) +
@@ -834,14 +992,17 @@ bool EnvironmentHandler::ReplaceDiskImage(uint32_t index, const std::string& pat
             return false;
         }
         index = GetDiskImageCount() - 1;
-        Log("Disk control: added image " + std::to_string(index) + " (the list had " +
-            std::to_string(count) + ")");
+        Log("Disk control: added image " + std::to_string(index) + " (the list had " + std::to_string(count) + ")");
     }
     bool ok = false;
     if (m_disk_control_ext_callback.replace_image_index)
+    {
         ok = m_disk_control_ext_callback.replace_image_index(index, &info);
+    }
     else if (m_disk_control_callback.replace_image_index)
+    {
         ok = m_disk_control_callback.replace_image_index(index, &info);
+    }
     else
     {
         LogWarning("Disk control: core has no replace_image_index");
@@ -853,8 +1014,9 @@ bool EnvironmentHandler::ReplaceDiskImage(uint32_t index, const std::string& pat
         Log("Disk control: image " + std::to_string(index) + " replaced with " + path);
     }
     else
-        LogWarning("Disk control: core refused to replace image " + std::to_string(index) +
-                   " with " + path);
+    {
+        LogWarning("Disk control: core refused to replace image " + std::to_string(index) + " with " + path);
+    }
     return ok;
 }
 
@@ -866,13 +1028,19 @@ bool EnvironmentHandler::AttachUnitImage(const std::string& unit, const std::str
     if (path.empty())
     {
         if (!known)
-            return true;   // nothing of this unit's is in the core
+        {
+            return true; // nothing of this unit's is in the core
+        }
         if (!SetDiskImageIndex(it->second))
+        {
             return false;
+        }
         // Open only this unit's slot. A list already open was opened on another
         // slot, and the core acts only on a change: close it here first.
         if (GetDiskEjected())
+        {
             SetDiskEjected(false);
+        }
         const bool ok = SetDiskEjected(true);
         Log("Disk control: " + unit + "'s image " + std::to_string(it->second) + " taken out");
         return ok;
@@ -882,7 +1050,9 @@ bool EnvironmentHandler::AttachUnitImage(const std::string& unit, const std::str
     // would make VICE drop the slot as a duplicate of itself.
     int64_t found = FindDiskSlot(path);
     if (select_first)
+    {
         return AttachDriveImage(unit, path, found);
+    }
     if (found < 0)
     {
         // Only the last slot is replaced: VICE frees a slot's path before a dupe check
@@ -891,11 +1061,17 @@ bool EnvironmentHandler::AttachUnitImage(const std::string& unit, const std::str
         const bool reuse = known && it->second + 1 == count;
         // ReplaceDiskImage appends a slot for an index past the end.
         if (!ReplaceDiskImage(reuse ? it->second : count, path))
+        {
             return false;
+        }
         if (reuse)
+        {
             found = it->second;
+        }
         else if (GetDiskImageCount() == count + 1)
+        {
             found = count;
+        }
         else if ((found = FindDiskSlot(path)) < 0)
         {
             // The core folded the new slot into one it had and we cannot tell which.
@@ -906,7 +1082,9 @@ bool EnvironmentHandler::AttachUnitImage(const std::string& unit, const std::str
     const uint32_t index = uint32_t(found);
     m_unit_images[unit] = index;
     if (!SetDiskImageIndex(index))
+    {
         return false;
+    }
     // Open and close on this unit's own slot: what the core takes out is this
     // unit's previous medium (if any), and the new one goes in.
     SetDiskEjected(true);
@@ -939,8 +1117,8 @@ bool EnvironmentHandler::AttachDriveImage(const std::string& unit, const std::st
     {
         // A new slot: the core appends it, and it is selected before anything is replaced.
         const retro_add_image_index_t add = m_disk_control_ext_callback.add_image_index
-            ? m_disk_control_ext_callback.add_image_index
-            : m_disk_control_callback.add_image_index;
+                                                ? m_disk_control_ext_callback.add_image_index
+                                                : m_disk_control_callback.add_image_index;
         if (!add || !add())
         {
             LogWarning("Disk control: the core added no image slot for " + unit);
@@ -966,25 +1144,34 @@ bool EnvironmentHandler::AttachDriveImage(const std::string& unit, const std::st
     // the libretro contract (select and replace only with the tray open) refuses with it closed: open it then
     // and try again, as RetroArch does, and close it again if the attach still fails.
     bool opened = false;
-    const auto open_tray = [&]() {
+    const auto open_tray = [&]()
+    {
         if (opened || GetDiskEjected() || !SetDiskEjected(true))
+        {
             return false;
+        }
         opened = true;
         return true;
     };
     bool ok = SetDiskImageIndex(target) || (open_tray() && SetDiskImageIndex(target));
     if (ok && replace)
+    {
         ok = ReplaceDiskImage(target, path) || (open_tray() && ReplaceDiskImage(target, path));
+    }
     if (!ok)
     {
         if (opened)
+        {
             SetDiskEjected(false);
+        }
         return false;
     }
     // Open (unless it already is) and close on this unit's own slot: its previous medium comes out and the
     // new one goes in.
     if (!GetDiskEjected())
+    {
         SetDiskEjected(true);
+    }
     ok = SetDiskEjected(false);
     LogOK("Disk control: " + unit + " holds " + path + " (image " + std::to_string(target) + ", slot selected first)");
     return ok;
@@ -997,7 +1184,9 @@ std::string NormalizedDiskPath(std::string path)
     for (char& c : path)
     {
         if (c == '\\')
+        {
             c = '/';
+        }
 #ifdef _WIN32
         c = char(std::tolower(static_cast<unsigned char>(c)));
 #endif
@@ -1015,24 +1204,36 @@ int64_t EnvironmentHandler::FindDiskSlot(const std::string& path) const
     const std::string name = slash == std::string::npos ? want : want.substr(slash + 1);
     const size_t dot = name.find_last_of('.');
     if (dot != std::string::npos && (name.substr(dot) == ".nib" || name.substr(dot) == ".NIB"))
+    {
         g64_name = "/" + name.substr(0, dot) + ".g64";
+    }
     const uint32_t count = GetDiskImageCount();
     for (uint32_t i = 0; i < count; ++i)
     {
         auto ours = m_slot_paths.find(i);
         if (ours != m_slot_paths.end() && NormalizedDiskPath(ours->second) == want)
+        {
             return i;
+        }
         if (!m_disk_control_ext_callback.get_image_path)
+        {
             continue;
+        }
         char buffer[4096] = {};
         if (!m_disk_control_ext_callback.get_image_path(i, buffer, sizeof(buffer)) || !buffer[0])
+        {
             continue;
+        }
         const std::string theirs = NormalizedDiskPath(buffer);
         if (theirs == want)
+        {
             return i;
-        if (!g64_name.empty() && theirs.size() > g64_name.size()
-                && theirs.compare(theirs.size() - g64_name.size(), g64_name.size(), g64_name) == 0)
+        }
+        if (!g64_name.empty() && theirs.size() > g64_name.size() &&
+            theirs.compare(theirs.size() - g64_name.size(), g64_name.size(), g64_name) == 0)
+        {
             return i;
+        }
     }
     return -1;
 }
@@ -1044,13 +1245,15 @@ int64_t EnvironmentHandler::FindDiskSlot(const std::string& path) const
 bool EnvironmentHandler::GetSavestateContext(int* context, Wrapper* instance)
 {
     if (!context)
+    {
         return true;
+    }
     *context = instance->m_savestate_context.load();
     if (!instance->m_savestate_context_asked)
     {
         instance->m_savestate_context_asked = true;
-        Log("GetSavestateContext: the core asks what each savestate is for (first answer " +
-            std::to_string(*context) + ")");
+        Log("GetSavestateContext: the core asks what each savestate is for (first answer " + std::to_string(*context) +
+            ")");
     }
     return true;
 }
@@ -1058,7 +1261,9 @@ bool EnvironmentHandler::GetSavestateContext(int* context, Wrapper* instance)
 bool EnvironmentHandler::GetThrottleState(retro_throttle_state* state)
 {
     if (!state)
+    {
         return true;
+    }
 
     // RETRO_THROTTLE_NONE carries the rate the frontend is actually calling
     // retro_run at, which here is the core's own declared fps: that figure is
@@ -1074,9 +1279,13 @@ bool EnvironmentHandler::GetThrottleState(retro_throttle_state* state)
     {
         double fps = wrapper->GetDeclaredFps();
         if (!(fps > 0.0))
+        {
             fps = wrapper->m_system_av_info.timing.fps;
+        }
         if (fps > 0.0)
+        {
             state->rate = static_cast<float>(fps);
+        }
     }
 
     return true;
@@ -1085,7 +1294,9 @@ bool EnvironmentHandler::GetThrottleState(retro_throttle_state* state)
 bool EnvironmentHandler::GetClearAllThreadWaitsCb(retro_environment_t* env)
 {
     if (env)
+    {
         *env = runloop_clear_all_thread_waits;
+    }
     return true;
 }
 
@@ -1127,10 +1338,10 @@ bool EnvironmentHandler::GetTransferPakInterface(retro_transfer_pak_interface* i
     // returns NULL and the core treats that exactly as an empty pak, so the
     // core keeps one code path and the frontend can seat a pak mid-game.
     iface->frontend_data = instance;
-    iface->get_rom       = &TransferPakRomTrampoline;
-    iface->get_ram       = &TransferPakRamTrampoline;
-    iface->generation    = &TransferPakGenerationTrampoline;
-    iface->get_rtc       = &TransferPakRtcTrampoline;
+    iface->get_rom = &TransferPakRomTrampoline;
+    iface->get_ram = &TransferPakRamTrampoline;
+    iface->generation = &TransferPakGenerationTrampoline;
+    iface->get_rtc = &TransferPakRtcTrampoline;
     return true;
 }
 
@@ -1144,19 +1355,23 @@ bool ControllerAudioPushTrampoline(void* frontend_data, unsigned location, unsig
     Wrapper* instance = static_cast<Wrapper*>(frontend_data);
     // Rollback replay: the main batch is dropped, so this is too.
     if (instance->IsNetplayReplaying())
+    {
         return true;
+    }
     if (!instance->m_audio_handler)
+    {
         return false;
+    }
     return instance->m_audio_handler->PushControllerFrames(location, port, index, data, frames);
 }
 
 // Any thread; the wrapper copies under its own lock. The old call names a screen
 // on a controller only, which is the device interface's CONTROLLER location.
-bool ControllerDisplayRefreshTrampoline(void* frontend_data, unsigned port, unsigned index,
-                                        const uint32_t* pixels, unsigned width, unsigned height)
+bool ControllerDisplayRefreshTrampoline(void* frontend_data, unsigned port, unsigned index, const uint32_t* pixels,
+                                        unsigned width, unsigned height)
 {
-    return static_cast<Wrapper*>(frontend_data)->StoreDeviceScreen(RETRO_DEVICE_DISPLAY_CONTROLLER,
-        port, index, pixels, width, height);
+    return static_cast<Wrapper*>(frontend_data)
+        ->StoreDeviceScreen(RETRO_DEVICE_DISPLAY_CONTROLLER, port, index, pixels, width, height);
 }
 
 bool DeviceDisplayRefreshTrampoline(void* frontend_data, unsigned location, unsigned port, unsigned index,
@@ -1169,22 +1384,26 @@ bool DeviceDisplayRefreshTrampoline(void* frontend_data, unsigned location, unsi
 bool EnvironmentHandler::GetControllerAudioInterface(retro_controller_audio_interface* iface, Wrapper* instance)
 {
     if (!iface || !instance)
+    {
         return false;
+    }
 
     iface->interface_version = RETRO_CONTROLLER_AUDIO_INTERFACE_VERSION;
-    iface->frontend_data     = instance;
-    iface->push              = &ControllerAudioPushTrampoline;
+    iface->frontend_data = instance;
+    iface->push = &ControllerAudioPushTrampoline;
     return true;
 }
 
 bool EnvironmentHandler::GetControllerDisplayInterface(retro_controller_display_interface* iface, Wrapper* instance)
 {
     if (!iface || !instance)
+    {
         return false;
+    }
 
     iface->interface_version = RETRO_CONTROLLER_DISPLAY_INTERFACE_VERSION;
-    iface->frontend_data     = instance;
-    iface->refresh           = &ControllerDisplayRefreshTrampoline;
+    iface->frontend_data = instance;
+    iface->refresh = &ControllerDisplayRefreshTrampoline;
     instance->NoteControllerScreensOffered();
     return true;
 }
@@ -1192,14 +1411,16 @@ bool EnvironmentHandler::GetControllerDisplayInterface(retro_controller_display_
 bool EnvironmentHandler::GetDeviceDisplayInterface(retro_device_display_interface* iface, Wrapper* instance)
 {
     if (!iface || !instance)
+    {
         return false;
+    }
 
     iface->interface_version = RETRO_DEVICE_DISPLAY_INTERFACE_VERSION;
-    iface->frontend_data     = instance;
-    iface->refresh           = &DeviceDisplayRefreshTrampoline;
+    iface->frontend_data = instance;
+    iface->refresh = &DeviceDisplayRefreshTrampoline;
     instance->NoteControllerScreensOffered();
-    Log("Device display interface: handed to the core (version "
-        + std::to_string(RETRO_DEVICE_DISPLAY_INTERFACE_VERSION) + ")");
+    Log("Device display interface: handed to the core (version " +
+        std::to_string(RETRO_DEVICE_DISPLAY_INTERFACE_VERSION) + ")");
     return true;
 }
 
@@ -1212,7 +1433,9 @@ Wrapper* NfcWrapper()
 {
     Wrapper* wrapper = Wrapper::GetCurrentThreadWrapper();
     if (!wrapper)
+    {
         LogWarning("NFC reader: called from a thread with no machine on it; answered as no reader");
+    }
     return wrapper;
 }
 
@@ -1220,13 +1443,16 @@ bool RETRO_CALLCONV NfcStartScan()
 {
     Wrapper* w = NfcWrapper();
     if (!w)
+    {
         return false;
+    }
     const bool was = w->m_nfc_reader.Scanning();
     w->m_nfc_reader.StartScan();
     if (!was)
     {
         Log("NFC reader: the core scans" + std::string(w->m_nfc_reader.HasTag()
-            ? " (" + w->m_nfc_reader.TagPath() + " is on it)" : " (nothing on it)"));
+                                                           ? " (" + w->m_nfc_reader.TagPath() + " is on it)"
+                                                           : " (nothing on it)"));
         w->EmitSignalOnMainThread("nfc_scanning", godot::Array::make(true));
     }
     return true;
@@ -1236,7 +1462,9 @@ void RETRO_CALLCONV NfcStopScan()
 {
     Wrapper* w = NfcWrapper();
     if (!w || !w->m_nfc_reader.Scanning())
+    {
         return;
+    }
     w->m_nfc_reader.StopScan();
     Log("NFC reader: the core stopped scanning");
     w->EmitSignalOnMainThread("nfc_scanning", godot::Array::make(false));
@@ -1266,13 +1494,15 @@ int RETRO_CALLCONV NfcWrite(unsigned offset, const uint8_t* buf, unsigned len)
 {
     Wrapper* w = NfcWrapper();
     if (!w)
+    {
         return -1;
+    }
     std::string path;
     const int written = w->m_nfc_reader.Write(offset, buf, len, &path);
     if (written < 0)
     {
-        LogWarning("NFC reader: a write of " + std::to_string(len) + " bytes at " + std::to_string(offset)
-            + " did not reach the tag (none on the reader, out of range, or the file refused it)");
+        LogWarning("NFC reader: a write of " + std::to_string(len) + " bytes at " + std::to_string(offset) +
+                   " did not reach the tag (none on the reader, out of range, or the file refused it)");
         return -1;
     }
     LogOK("NFC reader: the core wrote " + std::to_string(written) + " bytes to " + path);
@@ -1284,7 +1514,9 @@ int RETRO_CALLCONV NfcWrite(unsigned offset, const uint8_t* buf, unsigned len)
 bool EnvironmentHandler::GetNfcInterface(retro_nfc_interface* iface)
 {
     if (!iface)
+    {
         return false;
+    }
     const unsigned asked = iface->version;
     if (asked < 1)
     {
@@ -1294,13 +1526,13 @@ bool EnvironmentHandler::GetNfcInterface(retro_nfc_interface* iface)
     // Version 1 only: a reader served from a dump has no sources to pick, no
     // hardware to come and go, and no Mifare. Only version 1's pointers are
     // written, because a core's struct is only as long as its own version.
-    iface->version      = 1;
-    iface->start_scan   = &NfcStartScan;
-    iface->stop_scan    = &NfcStopScan;
-    iface->get_status   = &NfcGetStatus;
+    iface->version = 1;
+    iface->start_scan = &NfcStartScan;
+    iface->stop_scan = &NfcStopScan;
+    iface->get_status = &NfcGetStatus;
     iface->get_tag_info = &NfcGetTagInfo;
-    iface->read         = &NfcRead;
-    iface->write        = &NfcWrite;
+    iface->read = &NfcRead;
+    iface->write = &NfcWrite;
     Log("NFC interface: handed to the core at version 1 (it asked for " + std::to_string(asked) + ")");
     return true;
 }
@@ -1317,10 +1549,12 @@ bool EnvironmentHandler::SetAccessoryInterface(const retro_accessory_interface* 
     if (iface->interface_version != RETRO_ACCESSORY_INTERFACE_VERSION)
     {
         // A struct this build does not know the shape of is left unread.
-        LogWarning("Accessory interface: version " + std::to_string(iface->interface_version)
-            + " refused (this frontend knows " + std::to_string(RETRO_ACCESSORY_INTERFACE_VERSION) + ")");
+        LogWarning("Accessory interface: version " + std::to_string(iface->interface_version) +
+                   " refused (this frontend knows " + std::to_string(RETRO_ACCESSORY_INTERFACE_VERSION) + ")");
         if (instance)
+        {
             instance->EmitAccessoryReaders();
+        }
         return false;
     }
 
@@ -1330,18 +1564,22 @@ bool EnvironmentHandler::SetAccessoryInterface(const retro_accessory_interface* 
         for (unsigned i = 0; i < iface->num_readers; ++i)
         {
             const retro_accessory_reader& r = iface->readers[i];
-            m_accessory_readers.push_back({ r.kind, r.port, r.flags, r.name ? r.name : "" });
+            m_accessory_readers.push_back({r.kind, r.port, r.flags, r.name ? r.name : ""});
         }
     }
     std::string list;
     for (const AccessoryReader& r : m_accessory_readers)
-        list += (list.empty() ? "" : ", ") + r.name + " (kind " + std::to_string(r.kind)
-            + ", port " + (r.port == RETRO_ACCESSORY_PORT_CONSOLE ? std::string("console") : std::to_string(r.port))
-            + ", flags " + std::to_string(r.flags) + ")";
-    Log("Accessory interface: " + (m_accessory_readers.empty() ? std::string("no readers") : list)
-        + (m_accessory_media.insert ? "" : " -- no insert callback"));
+    {
+        list += (list.empty() ? "" : ", ") + r.name + " (kind " + std::to_string(r.kind) + ", port " +
+                (r.port == RETRO_ACCESSORY_PORT_CONSOLE ? std::string("console") : std::to_string(r.port)) +
+                ", flags " + std::to_string(r.flags) + ")";
+    }
+    Log("Accessory interface: " + (m_accessory_readers.empty() ? std::string("no readers") : list) +
+        (m_accessory_media.insert ? "" : " -- no insert callback"));
     if (instance)
+    {
         instance->EmitAccessoryReaders();
+    }
     return true;
 }
 
@@ -1358,14 +1596,18 @@ bool EnvironmentHandler::InsertAccessoryMedia(unsigned reader, const std::string
 bool EnvironmentHandler::RemoveAccessoryMedia(unsigned reader)
 {
     if (reader >= m_accessory_readers.size() || !m_accessory_media.remove)
+    {
         return false;
+    }
     return m_accessory_media.remove(reader);
 }
 
 int EnvironmentHandler::AccessoryMediaPresent(unsigned reader) const
 {
     if (reader >= m_accessory_readers.size() || !m_accessory_media.is_present)
+    {
         return -1;
+    }
     return m_accessory_media.is_present(reader) ? 1 : 0;
 }
 }

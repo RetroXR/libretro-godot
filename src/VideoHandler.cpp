@@ -67,7 +67,9 @@ void VideoHandler::RefreshCallback(const void* data, uint32_t width, uint32_t he
     if (!data || width == 0 || height == 0)
     {
         if (!instance->IsNetplayReplayVideoMuted())
+        {
             instance->m_video_handler->m_frame_luma.PushRepeat();
+        }
         instance->m_video_handler->FinishInFlightFrame(instance, true);
         return;
     }
@@ -103,9 +105,15 @@ void VideoHandler::RefreshCallback(const void* data, uint32_t width, uint32_t he
                 Xenu::FrameLumaFormat fmt;
                 switch (vh->m_pixel_format)
                 {
-                case RETRO_PIXEL_FORMAT_XRGB8888: fmt = Xenu::FrameLumaFormat::XRGB8888; break;
-                case RETRO_PIXEL_FORMAT_RGB565: fmt = Xenu::FrameLumaFormat::RGB565; break;
-                default: fmt = Xenu::FrameLumaFormat::XRGB1555; break;
+                case RETRO_PIXEL_FORMAT_XRGB8888:
+                    fmt = Xenu::FrameLumaFormat::XRGB8888;
+                    break;
+                case RETRO_PIXEL_FORMAT_RGB565:
+                    fmt = Xenu::FrameLumaFormat::RGB565;
+                    break;
+                default:
+                    fmt = Xenu::FrameLumaFormat::XRGB1555;
+                    break;
                 }
                 vh->m_frame_luma.Push(Xenu::FrameMeanLuma(data, fmt, width, height, pitch));
             }
@@ -136,9 +144,11 @@ void VideoHandler::RefreshCallback(const void* data, uint32_t width, uint32_t he
             VideoHandler* vh = instance->m_video_handler.get();
             vh->SharedRingForFrame(instance, width, height);
             int ring_slot = -1;
-            if (!vh->m_vulkan_ctx->ReadbackToPixels(width, height, pixel_data,
-                    shown_w, shown_h, &vh->m_transfer_stats, ring_slot))
+            if (!vh->m_vulkan_ctx->ReadbackToPixels(width, height, pixel_data, shown_w, shown_h, &vh->m_transfer_stats,
+                                                    ring_slot))
+            {
                 return;
+            }
             if (ring_slot >= 0)
             {
                 vh->ShowShared(instance, vh->CurrentSharedRing(), ring_slot, shown_w, shown_h);
@@ -156,12 +166,14 @@ void VideoHandler::RefreshCallback(const void* data, uint32_t width, uint32_t he
             vh->SharedRingForD3D(instance, width, height);
             int ring_slot = -1;
             const bool got = vh->m_d3d11_ctx
-                ? vh->m_d3d11_ctx->ReadbackToPixels(width, height, pixel_data, shown_w, shown_h,
-                                                    &vh->m_transfer_stats, ring_slot)
-                : vh->m_d3d12_ctx->ReadbackToPixels(width, height, pixel_data, shown_w, shown_h,
-                                                    &vh->m_transfer_stats, ring_slot);
+                                 ? vh->m_d3d11_ctx->ReadbackToPixels(width, height, pixel_data, shown_w, shown_h,
+                                                                     &vh->m_transfer_stats, ring_slot)
+                                 : vh->m_d3d12_ctx->ReadbackToPixels(width, height, pixel_data, shown_w, shown_h,
+                                                                     &vh->m_transfer_stats, ring_slot);
             if (!got)
+            {
                 return;
+            }
             if (ring_slot >= 0)
             {
                 vh->ShowShared(instance, vh->CurrentSharedRing(), ring_slot, shown_w, shown_h);
@@ -202,12 +214,14 @@ void VideoHandler::RefreshCallback(const void* data, uint32_t width, uint32_t he
             VideoHandler* vh = instance->m_video_handler.get();
             const std::shared_ptr<SharedFrameRing> ring = vh->SharedRingForFrame(instance, width, height);
             int ring_slot = -1;
-            if (!vh->m_gl_readback.Read(width, height,
+            if (!vh->m_gl_readback.Read(
+                    width, height,
                     vh->m_hw_context_type == RETRO_HW_CONTEXT_OPENGLES2 ||
-                        (vh->m_hw_context_type == RETRO_HW_CONTEXT_OPENGLES_VERSION &&
-                         vh->m_hw_version_major < 3),
+                        (vh->m_hw_context_type == RETRO_HW_CONTEXT_OPENGLES_VERSION && vh->m_hw_version_major < 3),
                     pixel_data, shown_w, shown_h, &vh->m_transfer_stats, ring.get(), ring_slot))
+            {
                 return;
+            }
             if (ring_slot >= 0)
             {
                 vh->ShowShared(instance, ring, ring_slot, shown_w, shown_h);
@@ -220,7 +234,7 @@ void VideoHandler::RefreshCallback(const void* data, uint32_t width, uint32_t he
 
         // Vulkan/D3D images are top-down; GL framebuffers are bottom-up.
         instance->m_video_handler->QueueFrame(instance, pixel_data, width, height,
-            instance->m_video_handler->HwFrameNeedsFlip());
+                                              instance->m_video_handler->HwFrameNeedsFlip());
 
         return;
     }
@@ -234,8 +248,7 @@ void VideoHandler::RefreshCallback(const void* data, uint32_t width, uint32_t he
 
         uint8_t* dst = pixel_data.ptrw();
 
-        Xrgb8888ToRgba8(dst, data, width, height,
-                        static_cast<size_t>(width) * 4, pitch);
+        Xrgb8888ToRgba8(dst, data, width, height, static_cast<size_t>(width) * 4, pitch);
 
         instance->m_video_handler->QueueFrame(instance, pixel_data, width, height, false);
     }
@@ -258,8 +271,7 @@ void VideoHandler::RefreshCallback(const void* data, uint32_t width, uint32_t he
 
         uint8_t* dst = pixel_data.ptrw();
 
-        Xrgb1555ToRgba8(dst, data, width, height,
-                        static_cast<size_t>(width) * 4, pitch);
+        Xrgb1555ToRgba8(dst, data, width, height, static_cast<size_t>(width) * 4, pitch);
 
         instance->m_video_handler->QueueFrame(instance, pixel_data, width, height, false);
     }
@@ -274,16 +286,20 @@ void VideoHandler::RefreshCallback(const void* data, uint32_t width, uint32_t he
 bool VideoHandler::HwFrameNeedsFlip() const
 {
     if (m_vulkan_ctx)
+    {
         return false;
+    }
 #ifdef _WIN32
     if (m_d3d11_ctx || m_d3d12_ctx)
+    {
         return false;
+    }
 #endif
     return true;
 }
 
-void VideoHandler::QueueFrame(Wrapper* wrapper, PackedByteArray pixel_data,
-                              uint32_t width, uint32_t height, bool flip_y)
+void VideoHandler::QueueFrame(Wrapper* wrapper, PackedByteArray pixel_data, uint32_t width, uint32_t height,
+                              bool flip_y)
 {
     const uint32_t rotation = m_rotation & 3u;
     uint32_t output_width = 0;
@@ -294,8 +310,8 @@ void VideoHandler::QueueFrame(Wrapper* wrapper, PackedByteArray pixel_data,
     {
         PackedByteArray transformed;
         transformed.resize(static_cast<int64_t>(output_width) * output_height * 4);
-        TransformFrame(reinterpret_cast<const uint32_t*>(pixel_data.ptr()), width, height,
-                       rotation, flip_y, reinterpret_cast<uint32_t*>(transformed.ptrw()));
+        TransformFrame(reinterpret_cast<const uint32_t*>(pixel_data.ptr()), width, height, rotation, flip_y,
+                       reinterpret_cast<uint32_t*>(transformed.ptrw()));
         pixel_data = std::move(transformed);
     }
 
@@ -305,17 +321,19 @@ void VideoHandler::QueueFrame(Wrapper* wrapper, PackedByteArray pixel_data,
     {
         m_last_width = output_width;
         m_last_height = output_height;
-        EditGeometry([&](VideoGeometry& g) {
-            g.frame_width = output_width;
-            g.frame_height = output_height;
-        });
-        wrapper->CreateTexture(Image::FORMAT_RGBA8, pixel_data,
-            static_cast<int32_t>(output_width), static_cast<int32_t>(output_height), false);
+        EditGeometry(
+            [&](VideoGeometry& g)
+            {
+                g.frame_width = output_width;
+                g.frame_height = output_height;
+            });
+        wrapper->CreateTexture(Image::FORMAT_RGBA8, pixel_data, static_cast<int32_t>(output_width),
+                               static_cast<int32_t>(output_height), false);
     }
     else
     {
-        wrapper->UpdateTexture(pixel_data,
-            static_cast<int32_t>(output_width), static_cast<int32_t>(output_height), false);
+        wrapper->UpdateTexture(pixel_data, static_cast<int32_t>(output_width), static_cast<int32_t>(output_height),
+                               false);
     }
 }
 
@@ -323,12 +341,18 @@ const retro_hw_render_interface* VideoHandler::GetHwRenderInterface() const
 {
 #ifdef _WIN32
     if (m_d3d11_ctx)
+    {
         return reinterpret_cast<const retro_hw_render_interface*>(m_d3d11_ctx->GetInterface());
+    }
     if (m_d3d12_ctx)
+    {
         return reinterpret_cast<const retro_hw_render_interface*>(m_d3d12_ctx->GetInterface());
+    }
 #endif
     if (m_vulkan_ctx)
+    {
         return reinterpret_cast<const retro_hw_render_interface*>(m_vulkan_ctx->GetInterface());
+    }
     return nullptr;
 }
 
@@ -336,7 +360,7 @@ namespace
 {
 // Read by GetPreferredHwRender on the emulation thread, written from GDScript
 // before StartContent spins that thread up.
-std::atomic<retro_hw_context_type> g_preferred_hw_render{ RETRO_HW_CONTEXT_VULKAN };
+std::atomic<retro_hw_context_type> g_preferred_hw_render{RETRO_HW_CONTEXT_VULKAN};
 }
 
 void VideoHandler::SetPreferredHwRender(retro_hw_context_type type)
@@ -381,22 +405,36 @@ void VideoHandler::DeInit()
         m_display_shared = false;
         m_display_ring.reset();
         if (m_mailbox->ring)
+        {
             m_mailbox->ring->Retire();
+        }
         m_mailbox->ring.reset();
         if (m_mailbox->offer)
+        {
             for (auto& e : m_mailbox->offer->slots)
+            {
                 if (e.fd >= 0)
+                {
                     xenu_close_fd(e.fd);
+                }
+            }
+        }
         m_mailbox->offer.reset();
     }
     if (Engine* engine = Engine::get_singleton())
+    {
         SharedFrameRing::Reap(engine->get_frames_drawn());
+    }
 
     if (m_texture.is_valid())
+    {
         m_texture.unref();
+    }
 
     if (m_image.is_valid())
+    {
         m_image.unref();
+    }
 
     DestroyHwRenderContext();
 }
@@ -411,8 +449,8 @@ void VideoHandler::FinishInFlightFrame(Wrapper* wrapper, bool deliver)
         // Always called: it also consumes the core's semaphores and command
         // buffers for this refresh, which must happen even with no image.
         int ring_slot = -1;
-        got = m_vulkan_ctx->CompleteFrameWithoutReadback(deliver, pending, pending_w, pending_h,
-                                                         &m_transfer_stats, ring_slot);
+        got = m_vulkan_ctx->CompleteFrameWithoutReadback(deliver, pending, pending_w, pending_h, &m_transfer_stats,
+                                                         ring_slot);
         if (got && ring_slot >= 0)
         {
             ShowShared(wrapper, CurrentSharedRing(), ring_slot, pending_w, pending_h);
@@ -424,10 +462,14 @@ void VideoHandler::FinishInFlightFrame(Wrapper* wrapper, bool deliver)
     {
         int ring_slot = -1;
         if (!deliver)
+        {
             m_d3d11_ctx ? m_d3d11_ctx->Discard() : m_d3d12_ctx->Discard();
+        }
         else
+        {
             got = m_d3d11_ctx ? m_d3d11_ctx->TakePending(pending, pending_w, pending_h, &m_transfer_stats, ring_slot)
                               : m_d3d12_ctx->TakePending(pending, pending_w, pending_h, &m_transfer_stats, ring_slot);
+        }
         if (got && ring_slot >= 0)
         {
             ShowShared(wrapper, CurrentSharedRing(), ring_slot, pending_w, pending_h);
@@ -440,7 +482,9 @@ void VideoHandler::FinishInFlightFrame(Wrapper* wrapper, bool deliver)
         const std::shared_ptr<SharedFrameRing> ring = CurrentSharedRing();
         int ring_slot = -1;
         if (!deliver)
+        {
             m_gl_readback.Discard(ring.get());
+        }
         else if (m_gl_readback.TakePending(pending, pending_w, pending_h, &m_transfer_stats, ring.get(), ring_slot) &&
                  ring_slot >= 0)
         {
@@ -448,11 +492,15 @@ void VideoHandler::FinishInFlightFrame(Wrapper* wrapper, bool deliver)
             return;
         }
         else
+        {
             got = ring_slot < 0 && pending_w > 0 && !pending.is_empty();
+        }
     }
 
     if (got)
+    {
         QueueFrame(wrapper, pending, pending_w, pending_h, HwFrameNeedsFlip());
+    }
 }
 
 std::shared_ptr<SharedFrameRing> VideoHandler::CurrentSharedRing()
@@ -480,22 +528,26 @@ std::shared_ptr<SharedFrameRing> VideoHandler::SharedRingForFrame(Wrapper* wrapp
     }
     // A rotated frame is turned on the CPU (QueueFrame); a blit cannot.
     if (m_shared_disabled || (m_rotation & 3u) != 0)
+    {
         return nullptr;
+    }
     // The producer: the core's Vulkan device, or the GL context. (D3D11/12
     // keep the host path: Godot's device has no win32 handle type.)
     VulkanContext* vk = m_vulkan_ctx.get();
 #ifdef _WIN32
     if (!vk && (m_d3d11_ctx || m_d3d12_ctx))
+    {
         return nullptr;
+    }
 #endif
     if (vk && !vk->CanImportFrames())
     {
-        m_shared_disabled = true;  // VulkanContext logged why
+        m_shared_disabled = true; // VulkanContext logged why
         return nullptr;
     }
     auto ring_gen = [&]() { return vk ? vk->RingGeneration() : m_gl_readback.RingGeneration(); };
-    auto ring_w   = [&]() { return vk ? vk->RingWidth() : m_gl_readback.RingWidth(); };
-    auto ring_h   = [&]() { return vk ? vk->RingHeight() : m_gl_readback.RingHeight(); };
+    auto ring_w = [&]() { return vk ? vk->RingWidth() : m_gl_readback.RingWidth(); };
+    auto ring_h = [&]() { return vk ? vk->RingHeight() : m_gl_readback.RingHeight(); };
 
     // Pick up the main thread's answer to the last request.
     std::optional<SharedFrameRing::Offer> offer;
@@ -518,8 +570,12 @@ std::shared_ptr<SharedFrameRing> VideoHandler::SharedRingForFrame(Wrapper* wrapp
         {
             // Built for a size the core has since left: hand it straight back.
             for (auto& e : offer->slots)
+            {
                 if (e.fd >= 0)
+                {
                     xenu_close_fd(e.fd);
+                }
+            }
             wrapper->RunOnMainThread([this, gen]() { RetireSharedRingOnMain(gen); });
         }
         else if (failed)
@@ -540,16 +596,19 @@ std::shared_ptr<SharedFrameRing> VideoHandler::SharedRingForFrame(Wrapper* wrapp
     const uint32_t imported = ring_gen();
     if (imported != 0 && (ring_w() != width || ring_h() != height))
     {
-        Log("[SharedFrames] frame is now " + std::to_string(width) + "x" + std::to_string(height)
-            + ": retiring ring " + std::to_string(imported));
+        Log("[SharedFrames] frame is now " + std::to_string(width) + "x" + std::to_string(height) + ": retiring ring " +
+            std::to_string(imported));
         if (vk)
+        {
             vk->ReleaseRing();
+        }
         else
+        {
             m_gl_readback.ReleaseRing(ring.get());
+        }
         wrapper->RunOnMainThread([this, imported]() { RetireSharedRingOnMain(imported); });
     }
-    if (ring_gen() == 0 &&
-        !(m_ring_requested != 0 && m_ring_req_w == width && m_ring_req_h == height))
+    if (ring_gen() == 0 && !(m_ring_requested != 0 && m_ring_req_w == width && m_ring_req_h == height))
     {
         const uint32_t gen = ++m_ring_counter;
         m_ring_requested = gen;
@@ -558,29 +617,43 @@ std::shared_ptr<SharedFrameRing> VideoHandler::SharedRingForFrame(Wrapper* wrapp
         // Built on Godot's render thread (its RenderingDevice takes no other);
         // the mailbox, not `this`, is what the queued work holds on to.
         std::shared_ptr<SharedRingMailbox> mailbox = m_mailbox;
-        SharedFrameRing::OnRenderThread([mailbox, gen, width, height]() {
-            std::string why;
-            auto built = std::make_shared<SharedFrameRing>();
-            SharedFrameRing::Offer made;
-            const bool ok = SharedFrameRing::Supported(why) && built->Build(width, height, gen, made);
-            made.generation = gen;
-            if (Engine* engine = Engine::get_singleton())
-                built->Tick(engine->get_frames_drawn());
-            std::lock_guard<std::mutex> lock(mailbox->mutex);
-            if (ok)
-                mailbox->ring = built;
-            if (mailbox->offer)  // an answer the emulation thread never took
-                for (auto& e : mailbox->offer->slots)
-                    if (e.fd >= 0)
-                        xenu_close_fd(e.fd);
-            mailbox->offer = made;
-            mailbox->offer_failed = !ok;
-        });
+        SharedFrameRing::OnRenderThread(
+            [mailbox, gen, width, height]()
+            {
+                std::string why;
+                auto built = std::make_shared<SharedFrameRing>();
+                SharedFrameRing::Offer made;
+                const bool ok = SharedFrameRing::Supported(why) && built->Build(width, height, gen, made);
+                made.generation = gen;
+                if (Engine* engine = Engine::get_singleton())
+                {
+                    built->Tick(engine->get_frames_drawn());
+                }
+                std::lock_guard<std::mutex> lock(mailbox->mutex);
+                if (ok)
+                {
+                    mailbox->ring = built;
+                }
+                if (mailbox->offer) // an answer the emulation thread never took
+                {
+                    for (auto& e : mailbox->offer->slots)
+                    {
+                        if (e.fd >= 0)
+                        {
+                            xenu_close_fd(e.fd);
+                        }
+                    }
+                }
+                mailbox->offer = made;
+                mailbox->offer_failed = !ok;
+            });
         return nullptr;
     }
 
     if (ring_gen() == 0 || !ring || ring->Generation() != ring_gen())
+    {
         return nullptr;
+    }
     return ring;
 }
 
@@ -588,7 +661,9 @@ bool VideoHandler::SharedFramesWanted() const
 {
     const char* off = std::getenv("XENU_NO_SHARED_FRAMES");
     if (off && off[0] != '\0' && std::strcmp(off, "0") != 0)
+    {
         return false;
+    }
     return !SyncReadbackForced();
 }
 
@@ -605,17 +680,21 @@ void VideoHandler::SharedRingForD3D(Wrapper* wrapper, uint32_t width, uint32_t h
         }
     }
     if (m_shared_disabled || (m_rotation & 3u) != 0)
+    {
         return;
+    }
     D3D11Context* d11 = m_d3d11_ctx.get();
     D3D12Context* d12 = m_d3d12_ctx.get();
     auto gen = [&]() { return d11 ? d11->RingGeneration() : d12->RingGeneration(); };
-    auto w   = [&]() { return d11 ? d11->RingWidth() : d12->RingWidth(); };
-    auto h   = [&]() { return d11 ? d11->RingHeight() : d12->RingHeight(); };
+    auto w = [&]() { return d11 ? d11->RingWidth() : d12->RingWidth(); };
+    auto h = [&]() { return d11 ? d11->RingHeight() : d12->RingHeight(); };
     auto ring_bgra = [&]() { return d11 ? d11->RingBgra() : d12->RingBgra(); };
     // The ring is made for the format the core draws in, so wait for a frame.
     const int family = d11 ? d11->FrameFamily() : d12->FrameFamily();
     if (family < 0 || family > 1)
+    {
         return;
+    }
     const bool bgra = family == 1;
 
     // Godot's answer: it imported the slots (ring) or could not.
@@ -651,8 +730,8 @@ void VideoHandler::SharedRingForD3D(Wrapper* wrapper, uint32_t width, uint32_t h
         d11 ? d11->ReleaseRing() : d12->ReleaseRing();
         wrapper->RunOnMainThread([this, old]() { RetireSharedRingOnMain(old); });
     }
-    if (gen() == 0 && !(m_ring_requested != 0 && m_ring_req_w == width && m_ring_req_h == height &&
-                        m_ring_req_bgra == bgra))
+    if (gen() == 0 &&
+        !(m_ring_requested != 0 && m_ring_req_w == width && m_ring_req_h == height && m_ring_req_bgra == bgra))
     {
         std::array<void*, SharedFrameRing::kSlots> handles{};
         const bool made = d11 ? d11->CreateSharedSlots(width, height, bgra, handles)
@@ -668,69 +747,89 @@ void VideoHandler::SharedRingForD3D(Wrapper* wrapper, uint32_t width, uint32_t h
         m_ring_req_w = width;
         m_ring_req_h = height;
         m_ring_req_bgra = bgra;
-        const SharedFrameRing::HandleKind kind = d11 ? SharedFrameRing::HandleKind::D3D11Texture
-                                                     : SharedFrameRing::HandleKind::D3D12Resource;
+        const SharedFrameRing::HandleKind kind =
+            d11 ? SharedFrameRing::HandleKind::D3D11Texture : SharedFrameRing::HandleKind::D3D12Resource;
         std::shared_ptr<SharedRingMailbox> mailbox = m_mailbox;
-        SharedFrameRing::OnRenderThread([mailbox, generation, width, height, kind, handles, bgra]() {
-            auto built = std::make_shared<SharedFrameRing>();
-            const bool ok = built->BuildFromHandles(width, height, generation, kind, handles, bgra);
-            // Importing an NT handle does not take it: close every one here.
-            for (void* handle : handles)
-                if (handle)
-                    CloseHandle(static_cast<HANDLE>(handle));
-            if (Engine* engine = Engine::get_singleton())
-                built->Tick(engine->get_frames_drawn());
-            SharedFrameRing::Offer answer;
-            answer.generation = generation;
-            answer.width = width;
-            answer.height = height;
-            std::lock_guard<std::mutex> lock(mailbox->mutex);
-            if (ok)
-                mailbox->ring = built;
-            mailbox->offer = answer;
-            mailbox->offer_failed = !ok;
-        });
+        SharedFrameRing::OnRenderThread(
+            [mailbox, generation, width, height, kind, handles, bgra]()
+            {
+                auto built = std::make_shared<SharedFrameRing>();
+                const bool ok = built->BuildFromHandles(width, height, generation, kind, handles, bgra);
+                // Importing an NT handle does not take it: close every one here.
+                for (void* handle : handles)
+                {
+                    if (handle)
+                    {
+                        CloseHandle(static_cast<HANDLE>(handle));
+                    }
+                }
+                if (Engine* engine = Engine::get_singleton())
+                {
+                    built->Tick(engine->get_frames_drawn());
+                }
+                SharedFrameRing::Offer answer;
+                answer.generation = generation;
+                answer.width = width;
+                answer.height = height;
+                std::lock_guard<std::mutex> lock(mailbox->mutex);
+                if (ok)
+                {
+                    mailbox->ring = built;
+                }
+                mailbox->offer = answer;
+                mailbox->offer_failed = !ok;
+            });
     }
 #else
-    (void)wrapper; (void)width; (void)height;
+    (void)wrapper;
+    (void)width;
+    (void)height;
 #endif
 }
 
-void VideoHandler::ShowShared(Wrapper* wrapper, const std::shared_ptr<SharedFrameRing>& ring, int slot,
-                              uint32_t width, uint32_t height)
+void VideoHandler::ShowShared(Wrapper* wrapper, const std::shared_ptr<SharedFrameRing>& ring, int slot, uint32_t width,
+                              uint32_t height)
 {
     if (width != m_shared_frame_w || height != m_shared_frame_h)
     {
         m_shared_frame_w = width;
         m_shared_frame_h = height;
-        EditGeometry([&](VideoGeometry& g) {
-            g.frame_width = width;
-            g.frame_height = height;
-        });
+        EditGeometry(
+            [&](VideoGeometry& g)
+            {
+                g.frame_width = width;
+                g.frame_height = height;
+            });
     }
-    wrapper->RunOnMainThread([this, ring, slot]() {
-        std::shared_ptr<SharedFrameRing> current;
+    wrapper->RunOnMainThread(
+        [this, ring, slot]()
         {
-            std::lock_guard<std::mutex> lock(m_mailbox->mutex);
-            current = m_mailbox->ring;
-        }
-        if (!ring || ring != current)
-        {
-            if (ring)
-                ring->Abandon(slot);
-            return;
-        }
-        ring->Show(slot);
-        m_display_ring = ring;
-        m_display_shared = true;
-    });
+            std::shared_ptr<SharedFrameRing> current;
+            {
+                std::lock_guard<std::mutex> lock(m_mailbox->mutex);
+                current = m_mailbox->ring;
+            }
+            if (!ring || ring != current)
+            {
+                if (ring)
+                {
+                    ring->Abandon(slot);
+                }
+                return;
+            }
+            ring->Show(slot);
+            m_display_ring = ring;
+            m_display_shared = true;
+        });
 }
 
 void VideoHandler::RetireSharedRingOnMain(uint32_t generation)
 {
     std::lock_guard<std::mutex> lock(m_mailbox->mutex);
     if (!m_mailbox->ring || m_mailbox->ring->Generation() != generation)
+    {
         return;
+    }
     if (m_display_ring == m_mailbox->ring)
     {
         // Back to the host-copied texture until the next ring shows a frame.
@@ -745,12 +844,16 @@ void VideoHandler::MainTick()
 {
     Engine* engine = Engine::get_singleton();
     if (!engine)
+    {
         return;
+    }
     const uint64_t frames = engine->get_frames_drawn();
     {
         std::lock_guard<std::mutex> lock(m_mailbox->mutex);
         if (m_mailbox->ring)
+        {
             m_mailbox->ring->Tick(frames);
+        }
     }
     SharedFrameRing::Reap(frames);
 }
@@ -761,7 +864,9 @@ Ref<Texture2D> VideoHandler::GetTexture() const
     {
         Ref<Texture2D> shared = m_display_ring->Texture(m_display_ring->Shown());
         if (shared.is_valid())
+        {
             return shared;
+        }
     }
     return m_texture;
 }
@@ -783,10 +888,14 @@ bool VideoHandler::UsesGlReadback() const
     return false;
 #else
     if (!m_context_reset || m_vulkan_ctx)
+    {
         return false;
+    }
 #ifdef _WIN32
     if (m_d3d11_ctx || m_d3d12_ctx)
+    {
         return false;
+    }
 #endif
     switch (m_hw_context_type)
     {
@@ -880,17 +989,23 @@ void VideoHandler::NotifyContextDestroy(bool preserve_callback)
     // while the GL/Vulkan context is still current on this thread. Matches
     // RetroArch's teardown order so cores can free API objects they own.
     if (m_context_active && m_context_destroy)
+    {
         m_context_destroy();
+    }
     m_context_active = false;
     if (!preserve_callback)
+    {
         m_context_destroy = nullptr;
+    }
 }
 
 bool VideoHandler::ReinitHwRenderContext(int32_t width, int32_t height)
 {
     // Software-rendered cores have no frontend context to rebuild.
     if (!m_context_reset)
+    {
         return true;
+    }
 
     // The shared ring dies with the producer's context (its imports are freed
     // in DestroyHwRenderContext). Retire Godot's side too and forget the
@@ -899,22 +1014,32 @@ bool VideoHandler::ReinitHwRenderContext(int32_t width, int32_t height)
     // stale (its generation no longer matches) and handed back.
     uint32_t ring_generation = m_gl_readback.RingGeneration();
     if (m_vulkan_ctx)
+    {
         ring_generation = m_vulkan_ctx->RingGeneration();
+    }
 #ifdef _WIN32
     if (m_d3d11_ctx)
+    {
         ring_generation = m_d3d11_ctx->RingGeneration();
+    }
     if (m_d3d12_ctx)
+    {
         ring_generation = m_d3d12_ctx->RingGeneration();
+    }
 #endif
     NotifyContextDestroy(true);
     DestroyHwRenderContext();
     if (ring_generation != 0 || m_ring_requested != 0)
     {
-        Log("[SharedFrames] hardware context rebuilt at " + std::to_string(width) + "x" + std::to_string(height)
-            + ": ring " + std::to_string(ring_generation) + " retired, a new one is asked for");
+        Log("[SharedFrames] hardware context rebuilt at " + std::to_string(width) + "x" + std::to_string(height) +
+            ": ring " + std::to_string(ring_generation) + " retired, a new one is asked for");
         if (ring_generation != 0)
+        {
             if (Wrapper* wrapper = Wrapper::GetCurrentThreadWrapper())
+            {
                 wrapper->RunOnMainThread([this, ring_generation]() { RetireSharedRingOnMain(ring_generation); });
+            }
+        }
         m_ring_requested = 0;
     }
     return InitHwRenderContext(width, height);
@@ -924,8 +1049,8 @@ bool VideoHandler::InitHwRenderContext(int32_t width, int32_t height)
 {
     if (!m_context_reset)
     {
-        Log("Software rendering: core requested no hardware context (" +
-            std::to_string(width) + "x" + std::to_string(height) + ")");
+        Log("Software rendering: core requested no hardware context (" + std::to_string(width) + "x" +
+            std::to_string(height) + ")");
         return true;
     }
 
@@ -933,7 +1058,9 @@ bool VideoHandler::InitHwRenderContext(int32_t width, int32_t height)
     if (m_hw_context_type == RETRO_HW_CONTEXT_D3D11)
     {
         if (m_d3d11_ctx)
+        {
             return true;
+        }
         Log("Creating D3D11 context...");
         m_d3d11_ctx = std::make_unique<D3D11Context>();
         uint8_t luid[8] = {};
@@ -952,7 +1079,9 @@ bool VideoHandler::InitHwRenderContext(int32_t width, int32_t height)
     if (m_hw_context_type == RETRO_HW_CONTEXT_D3D12)
     {
         if (m_d3d12_ctx)
+        {
             return true;
+        }
         Log("Creating D3D12 context...");
         m_d3d12_ctx = std::make_unique<D3D12Context>();
         uint8_t luid[8] = {};
@@ -1057,17 +1186,23 @@ bool VideoHandler::InitHwRenderContext(int32_t width, int32_t height)
 
     Log("Requesting GLES " + std::to_string(context_version) + " context");
 
-    const EGLint config_attribs[] = {
-        EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
-        EGL_RENDERABLE_TYPE, renderable_type,
-        EGL_RED_SIZE, 8,
-        EGL_GREEN_SIZE, 8,
-        EGL_BLUE_SIZE, 8,
-        EGL_ALPHA_SIZE, 8,
-        EGL_DEPTH_SIZE, 16,
-        EGL_STENCIL_SIZE, 8,
-        EGL_NONE
-    };
+    const EGLint config_attribs[] = {EGL_SURFACE_TYPE,
+                                     EGL_PBUFFER_BIT,
+                                     EGL_RENDERABLE_TYPE,
+                                     renderable_type,
+                                     EGL_RED_SIZE,
+                                     8,
+                                     EGL_GREEN_SIZE,
+                                     8,
+                                     EGL_BLUE_SIZE,
+                                     8,
+                                     EGL_ALPHA_SIZE,
+                                     8,
+                                     EGL_DEPTH_SIZE,
+                                     16,
+                                     EGL_STENCIL_SIZE,
+                                     8,
+                                     EGL_NONE};
 
     EGLConfig config;
     EGLint num_configs;
@@ -1079,11 +1214,7 @@ bool VideoHandler::InitHwRenderContext(int32_t width, int32_t height)
         return false;
     }
 
-    const EGLint pbuffer_attribs[] = {
-        EGL_WIDTH, width,
-        EGL_HEIGHT, height,
-        EGL_NONE
-    };
+    const EGLint pbuffer_attribs[] = {EGL_WIDTH, width, EGL_HEIGHT, height, EGL_NONE};
 
     m_egl_surface = eglCreatePbufferSurface(m_egl_display, config, pbuffer_attribs);
     if (m_egl_surface == EGL_NO_SURFACE)
@@ -1094,10 +1225,7 @@ bool VideoHandler::InitHwRenderContext(int32_t width, int32_t height)
         return false;
     }
 
-    const EGLint context_attribs[] = {
-        EGL_CONTEXT_CLIENT_VERSION, context_version,
-        EGL_NONE
-    };
+    const EGLint context_attribs[] = {EGL_CONTEXT_CLIENT_VERSION, context_version, EGL_NONE};
 
     m_egl_context = eglCreateContext(m_egl_display, config, EGL_NO_CONTEXT, context_attribs);
     if (m_egl_context == EGL_NO_CONTEXT)
@@ -1125,18 +1253,18 @@ bool VideoHandler::InitHwRenderContext(int32_t width, int32_t height)
     LogOK("OpenGL ES context created successfully.");
 
     {
-        const char* gl_version  = reinterpret_cast<const char*>(glGetString(GL_VERSION));
+        const char* gl_version = reinterpret_cast<const char*>(glGetString(GL_VERSION));
         const char* gl_renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
-        const char* gl_glsl     = reinterpret_cast<const char*>(glGetString(GL_SHADING_LANGUAGE_VERSION));
-        Log(std::string("GL_VERSION: ")  + (gl_version  ? gl_version  : "(null)"));
+        const char* gl_glsl = reinterpret_cast<const char*>(glGetString(GL_SHADING_LANGUAGE_VERSION));
+        Log(std::string("GL_VERSION: ") + (gl_version ? gl_version : "(null)"));
         Log(std::string("GL_RENDERER: ") + (gl_renderer ? gl_renderer : "(null)"));
         Log(std::string("GL_SHADING_LANGUAGE_VERSION: ") + (gl_glsl ? gl_glsl : "(null)"));
 
         EGLint surf_w = 0, surf_h = 0;
         eglQuerySurface(m_egl_display, m_egl_surface, EGL_WIDTH, &surf_w);
         eglQuerySurface(m_egl_display, m_egl_surface, EGL_HEIGHT, &surf_h);
-        Log("Pbuffer surface: " + std::to_string(surf_w) + "x" + std::to_string(surf_h)
-            + " (requested " + std::to_string(width) + "x" + std::to_string(height) + ")");
+        Log("Pbuffer surface: " + std::to_string(surf_w) + "x" + std::to_string(surf_h) + " (requested " +
+            std::to_string(width) + "x" + std::to_string(height) + ")");
     }
 
     m_context_reset();
@@ -1169,7 +1297,9 @@ bool VideoHandler::SetRotation(uint32_t rotation)
 bool VideoHandler::SetVideoViews(const retro_video_views* map)
 {
     if (!map)
+    {
         return false;
+    }
     if (map->num_views > 0 && !map->views)
     {
         LogWarning("[Views] refused: " + std::to_string(map->num_views) + " views and no array");
@@ -1195,17 +1325,20 @@ bool VideoHandler::SetVideoViews(const retro_video_views* map)
     {
         const VideoView& a = views[i];
         const VideoView& b = m_views[i];
-        same = a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height &&
-               a.screen == b.screen && a.eye == b.eye && a.aspect == b.aspect;
+        same = a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height && a.screen == b.screen &&
+               a.eye == b.eye && a.aspect == b.aspect;
     }
     if (same)
-        return true;   // the core resends every retro_run; only a change is news
+    {
+        return true; // the core resends every retro_run; only a change is news
+    }
 
     std::string desc;
     for (const VideoView& v : views)
-        desc += " [screen " + std::to_string(v.screen) + " eye " + std::to_string(v.eye) + " " +
-                std::to_string(v.x) + "," + std::to_string(v.y) + " " +
-                std::to_string(v.width) + "x" + std::to_string(v.height) + "]";
+    {
+        desc += " [screen " + std::to_string(v.screen) + " eye " + std::to_string(v.eye) + " " + std::to_string(v.x) +
+                "," + std::to_string(v.y) + " " + std::to_string(v.width) + "x" + std::to_string(v.height) + "]";
+    }
     LogWarning("[Views] map of " + std::to_string(views.size()) + " views:" + (desc.empty() ? " cleared" : desc));
 
     m_views = std::move(views);
@@ -1216,10 +1349,13 @@ bool VideoHandler::SetVideoViews(const retro_video_views* map)
 bool VideoHandler::GetVideoViewsStatus(unsigned* status) const
 {
     if (!status)
+    {
         return false;
+    }
     // Presented as screens in the room; no stereo pairs, no head tracking.
     // XENU_NO_VIDEO_VIEWS=1 answers "not presented": a probe's control leg.
-    static const bool s_off = [] {
+    static const bool s_off = []
+    {
         const char* v = std::getenv("XENU_NO_VIDEO_VIEWS");
         return v && *v && *v != '0';
     }();
@@ -1231,7 +1367,9 @@ std::vector<VideoView> VideoHandler::GetVideoViews() const
 {
     std::lock_guard<std::mutex> lock(m_geometry_mutex);
     if (m_views.empty())
+    {
         return {};
+    }
     if (m_geometry.rotation != 0)
     {
         if (!m_logged_rotated_views)
@@ -1242,7 +1380,9 @@ std::vector<VideoView> VideoHandler::GetVideoViews() const
         return {};
     }
     if (!VideoViewsFit(m_views, m_geometry.frame_width, m_geometry.frame_height))
+    {
         return {};
+    }
     return m_views;
 }
 
@@ -1282,8 +1422,10 @@ bool VideoHandler::GetCanDupe(bool* can_dupe)
 bool VideoHandler::SetPixelFormat(const retro_pixel_format* pixel_format)
 {
     if (!pixel_format)
+    {
         return false;
-        
+    }
+
     auto pf = *pixel_format;
 
     switch (pf)
@@ -1310,29 +1452,32 @@ bool VideoHandler::SetPixelFormat(const retro_pixel_format* pixel_format)
 bool VideoHandler::SetGeometry(const retro_game_geometry* geometry)
 {
     if (!geometry)
+    {
         return true;
+    }
 
     // The shape is handed up to GDScript (VideoGeometry / GetVideoGeometry), which
     // is what a screen needs to be the right shape: the frame's pixels are not.
-    EditGeometry([&](VideoGeometry& g) {
-        g.base_width = geometry->base_width;
-        g.base_height = geometry->base_height;
-        g.core_aspect = geometry->aspect_ratio;
-    });
+    EditGeometry(
+        [&](VideoGeometry& g)
+        {
+            g.base_width = geometry->base_width;
+            g.base_height = geometry->base_height;
+            g.core_aspect = geometry->aspect_ratio;
+        });
 
     // A core may re-report unchanged geometry repeatedly (azahar does so when the
     // R button toggles its layout), which produced an identical log each time.
     // Only log when the geometry actually changes.
-    if (geometry->base_width != m_last_geom_w ||
-        geometry->base_height != m_last_geom_h ||
+    if (geometry->base_width != m_last_geom_w || geometry->base_height != m_last_geom_h ||
         geometry->aspect_ratio != m_last_geom_aspect)
     {
         m_last_geom_w = geometry->base_width;
         m_last_geom_h = geometry->base_height;
         m_last_geom_aspect = geometry->aspect_ratio;
 
-        Log(std::to_string(geometry->base_width) + "x" + std::to_string(geometry->base_height) +
-            " @ " + std::to_string(geometry->max_width) + "x" + std::to_string(geometry->max_height) +
+        Log(std::to_string(geometry->base_width) + "x" + std::to_string(geometry->base_height) + " @ " +
+            std::to_string(geometry->max_width) + "x" + std::to_string(geometry->max_height) +
             " (aspect ratio: " + std::to_string(geometry->aspect_ratio) + ")");
     }
 
@@ -1355,8 +1500,7 @@ bool VideoHandler::SetHwRender(retro_hw_render_callback* hw_render_callback)
     // the GL default and what the readback assumes; it is worth printing
     // because a core that ever declares otherwise would make an upside-down
     // picture explainable in one line instead of a rebuild.
-    Log(std::string("Declared frame origin: ")
-        + (hw_render_callback->bottom_left_origin ? "bottom-left" : "top-left"));
+    Log(std::string("Declared frame origin: ") + (hw_render_callback->bottom_left_origin ? "bottom-left" : "top-left"));
 
     bool supported = false;
     switch (hw_render_callback->context_type)
@@ -1423,7 +1567,9 @@ bool VideoHandler::SetSharedContext() const
 bool VideoHandler::GetPreferredHwRender(retro_hw_context_type* hw_context_type) const
 {
     if (!hw_context_type)
+    {
         return false;
+    }
 
 #ifdef __APPLE__
     // Metal is not a libretro context type. MoltenVK is the native macOS
@@ -1439,14 +1585,17 @@ bool VideoHandler::GetPreferredHwRender(retro_hw_context_type* hw_context_type) 
     return true;
 }
 
-void VideoHandler::CreateTexture(int32_t width, int32_t height, Image::Format image_format, PackedByteArray pixel_data, bool flip_y)
+void VideoHandler::CreateTexture(int32_t width, int32_t height, Image::Format image_format, PackedByteArray pixel_data,
+                                 bool flip_y)
 {
-    m_display_shared = false;  // a host-copied frame: show it, not the ring
+    m_display_shared = false; // a host-copied frame: show it, not the ring
     m_image.instantiate();
     m_image->create(width, height, false, image_format);
     m_image->set_data(width, height, false, image_format, pixel_data);
     if (flip_y)
+    {
         m_image->flip_y();
+    }
 
     // A NEW texture object, which is why a display samples GetTexture() per frame
     // rather than holding on to what it got.
@@ -1473,22 +1622,30 @@ godot::Dictionary VideoHandler::GetTransferStats() const
 void VideoHandler::UpdateTexture(PackedByteArray pixel_data, int32_t width, int32_t height, bool flip_y)
 {
     if (m_image.is_null())
+    {
         return;
+    }
 
     // Judged against the image, using the size these pixels were captured at.
     // A frame queued before a resolution change no longer describes the image
     // it lands on; the CreateTexture behind it in the queue is the one that
     // resizes, so drop this rather than push 640x480 bytes at a 256x240 image.
     if (width != m_image->get_width() || height != m_image->get_height())
+    {
         return;
+    }
 
-    m_display_shared = false;  // a host-copied frame: show it, not the ring
+    m_display_shared = false; // a host-copied frame: show it, not the ring
     VideoTransferTimer upload_timer(&m_transfer_stats, VideoTransferStats::TEXTURE_UPDATE);
     m_image->set_data(width, height, false, m_image->get_format(), pixel_data);
     if (flip_y)
+    {
         m_image->flip_y();
+    }
 
     if (!m_image->is_empty() && m_texture.is_valid())
+    {
         m_texture->update(m_image);
+    }
 }
 }

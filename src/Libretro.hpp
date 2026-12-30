@@ -23,15 +23,15 @@ class LibretroOptionCategory : public godot::RefCounted
 
     friend class Libretro;
 
-public:
+  public:
     const godot::String& GetDescription() const { return m_desc; }
     const godot::String& GetInfo() const { return m_info; }
 
-private:
+  private:
     godot::String m_desc;
     godot::String m_info;
 
-protected:
+  protected:
     static void _bind_methods()
     {
         godot::ClassDB::bind_method(godot::D_METHOD("GetDescription"), &LibretroOptionCategory::GetDescription);
@@ -45,15 +45,15 @@ class LibretroOptionValue : public godot::RefCounted
 
     friend class Libretro;
 
-public:
+  public:
     const godot::String& GetValue() const { return m_value; }
     const godot::String& GetLabel() const { return m_label; }
 
-private:
+  private:
     godot::String m_value;
     godot::String m_label;
 
-protected:
+  protected:
     static void _bind_methods()
     {
         godot::ClassDB::bind_method(godot::D_METHOD("GetValue"), &LibretroOptionValue::GetValue);
@@ -67,7 +67,7 @@ class LibretroOptionDefinition : public godot::RefCounted
 
     friend class Libretro;
 
-public:
+  public:
     const godot::String& GetDescription() const { return m_desc; }
     const godot::String& GetDescriptionCategorized() const { return m_desc_categorized; }
     const godot::String& GetInfo() const { return m_info; }
@@ -76,7 +76,7 @@ public:
     const godot::Array& GetValues() const { return m_values; }
     const godot::String& GetDefaultValue() const { return m_default_value; }
 
-private:
+  private:
     godot::String m_desc;
     godot::String m_desc_categorized;
     godot::String m_info;
@@ -84,14 +84,16 @@ private:
     godot::String m_category_key;
     godot::Array m_values;
     godot::String m_default_value;
-    
-protected:
+
+  protected:
     static void _bind_methods()
     {
         godot::ClassDB::bind_method(godot::D_METHOD("GetDescription"), &LibretroOptionDefinition::GetDescription);
-        godot::ClassDB::bind_method(godot::D_METHOD("GetDescriptionCategorized"), &LibretroOptionDefinition::GetDescriptionCategorized);
+        godot::ClassDB::bind_method(godot::D_METHOD("GetDescriptionCategorized"),
+                                    &LibretroOptionDefinition::GetDescriptionCategorized);
         godot::ClassDB::bind_method(godot::D_METHOD("GetInfo"), &LibretroOptionDefinition::GetInfo);
-        godot::ClassDB::bind_method(godot::D_METHOD("GetInfoCategorized"), &LibretroOptionDefinition::GetInfoCategorized);
+        godot::ClassDB::bind_method(godot::D_METHOD("GetInfoCategorized"),
+                                    &LibretroOptionDefinition::GetInfoCategorized);
         godot::ClassDB::bind_method(godot::D_METHOD("GetCategoryKey"), &LibretroOptionDefinition::GetCategoryKey);
         godot::ClassDB::bind_method(godot::D_METHOD("GetValues"), &LibretroOptionDefinition::GetValues);
         godot::ClassDB::bind_method(godot::D_METHOD("GetDefaultValue"), &LibretroOptionDefinition::GetDefaultValue);
@@ -109,8 +111,8 @@ class Libretro : public godot::Node3D
     GDCLASS(Libretro, godot::Node3D);
 
     friend class Wrapper;
-    
-public:
+
+  public:
     Libretro();
     ~Libretro();
 
@@ -261,7 +263,6 @@ public:
     /// PeekCoreOptions alike. Out-of-range values read as English.
     static void SetLanguage(int language);
 
-
     /// Returns per-port controller info as Array[Dictionary{port, controllers: Array[{name,id}], current_id}].
     godot::Array GetControllerInfo();
     /// The core's input labels (SET_INPUT_DESCRIPTORS) as Array[Dictionary{port, device, index, id, description}].
@@ -384,8 +385,8 @@ public:
     /// microphone open in its core -- a Famicom's Controller II is a bit on a
     /// pad, not a capture device -- and the one reader measures once for all of
     /// them.
-    static godot::Vector2 MeasureMicrophoneLevel(const godot::PackedVector2Array& frames,
-                                                 double source_rate, double gain = 1.0);
+    static godot::Vector2 MeasureMicrophoneLevel(const godot::PackedVector2Array& frames, double source_rate,
+                                                 double gain = 1.0);
 
     /// One picture for the core's camera: RGBA8 bytes, top row first, EXACTLY
     /// GetCameraFrameSize() -- a core crops or overruns on anything else, so a
@@ -489,8 +490,8 @@ public:
     /// bytes are taken from SAVE_RAM at `fallback_offset` (-1: none). Takes
     /// effect at the next load, or at once while content runs. A machine bound
     /// this way gets no SetSramPath. See Wrapper::SetSaveRegionPath.
-    void SetSaveRegionPath(int64_t memory_id, const godot::String& path,
-                           int64_t fallback_offset, int64_t fallback_length);
+    void SetSaveRegionPath(int64_t memory_id, const godot::String& path, int64_t fallback_offset,
+                           int64_t fallback_length);
     /// Netplay: the bytes a region starts from at the next load.
     void SetSaveRegionData(int64_t memory_id, const godot::PackedByteArray& data);
     void ClearSaveRegion(int64_t memory_id);
@@ -559,8 +560,7 @@ public:
     /// than whenever each peer's hands happened to move. Same shape as
     /// LinkConnectGroup - one port per machine, this one first - with op 1 to
     /// join and op 0 to drop this machine's port.
-    void ScheduleLinkOp(int64_t frame, int64_t op, const godot::Array& others,
-                        const godot::PackedInt32Array& ports);
+    void ScheduleLinkOp(int64_t frame, int64_t op, const godot::Array& others, const godot::PackedInt32Array& ports);
 
     /// Netplay: apply a disc op right before running confirmed `frame` on every peer.
     /// op 0 = eject; op 1 = replace at `index` with `path` + close tray.
@@ -648,7 +648,7 @@ public:
     /// initializers; no emulation is started.
     godot::Dictionary PeekCoreOptions(const godot::String& root_directory, const godot::String& core_name);
 
-private:
+  private:
     /// Hand a Wrapper whose core will not stop to a store that outlives this node,
     /// and take a fresh one. The abandoned thread is still running inside it, so it
     /// can be neither joined nor destroyed; leaking it is the only way out that is
@@ -662,7 +662,8 @@ private:
     double m_ra_idle_accumulator = 0.0;
 
     static godot::Dictionary ConvertOptionCategories(const std::unordered_map<std::string, OptionCategory>& categories);
-    static godot::Dictionary ConvertOptionDefinitions(const std::unordered_map<std::string, OptionDefinition>& definitions);
+    static godot::Dictionary
+    ConvertOptionDefinitions(const std::unordered_map<std::string, OptionDefinition>& definitions);
     static godot::Dictionary ConvertOptionValues(const std::unordered_map<std::string, std::string>& values);
 
     static void _bind_methods();

@@ -15,17 +15,15 @@ class Wrapper;
 /// NotifyOptionsReady.
 class ThreadCommandEmitSignal : public ThreadCommand
 {
-public:
+  public:
     ThreadCommandEmitSignal(Wrapper* wrapper, const godot::StringName& signal_name, const godot::Array& args)
-        : m_wrapper(wrapper)
-        , m_signal_name(signal_name)
-        , m_args(args)
+        : m_wrapper(wrapper), m_signal_name(signal_name), m_args(args)
     {
     }
 
     void Execute() override;
 
-private:
+  private:
     Wrapper* m_wrapper;
     godot::StringName m_signal_name;
     godot::Array m_args;

@@ -44,7 +44,7 @@ class RetroAchievements : public godot::Object
 {
     GDCLASS(RetroAchievements, godot::Object);
 
-public:
+  public:
     RetroAchievements();
     ~RetroAchievements();
 
@@ -109,8 +109,7 @@ public:
     /// Emulation thread, after retro_load_game succeeds. `data`/`data_size` carry
     /// the ROM bytes for cores that took a buffer; disc cores pass null and let
     /// rc_hash open the path itself.
-    void BeginLoadGame(Wrapper* wrapper, const std::string& file_path,
-                       const uint8_t* data, size_t data_size);
+    void BeginLoadGame(Wrapper* wrapper, const std::string& file_path, const uint8_t* data, size_t data_size);
     void UnloadGame(Wrapper* wrapper);
 
     /// Look the core's RAM up again. A core may map it somewhere else on a reset,
@@ -125,25 +124,21 @@ public:
     /// netplay rollback replays, since those frames are speculative and re-run.
     void DoFrame(Wrapper* wrapper);
 
-protected:
+  protected:
     static void _bind_methods();
 
-private:
+  private:
     static RetroAchievements* s_singleton;
 
     // rcheevos callbacks. Static because rc_client takes plain function pointers;
     // each resolves back through the singleton.
-    static uint32_t RC_CCONV ReadMemory(uint32_t address, uint8_t* buffer,
-                                        uint32_t num_bytes, rc_client_t* client);
-    static void RC_CCONV ServerCall(const rc_api_request_t* request,
-                                    rc_client_server_callback_t callback,
+    static uint32_t RC_CCONV ReadMemory(uint32_t address, uint8_t* buffer, uint32_t num_bytes, rc_client_t* client);
+    static void RC_CCONV ServerCall(const rc_api_request_t* request, rc_client_server_callback_t callback,
                                     void* callback_data, rc_client_t* client);
     static void RC_CCONV EventHandler(const rc_client_event_t* event, rc_client_t* client);
     static void RC_CCONV LogMessage(const char* message, const rc_client_t* client);
-    static void RC_CCONV LoginCallback(int result, const char* error_message,
-                                       rc_client_t* client, void* userdata);
-    static void RC_CCONV LoadGameCallback(int result, const char* error_message,
-                                          rc_client_t* client, void* userdata);
+    static void RC_CCONV LoginCallback(int result, const char* error_message, rc_client_t* client, void* userdata);
+    static void RC_CCONV LoadGameCallback(int result, const char* error_message, rc_client_t* client, void* userdata);
     /// How rc_libretro_memory_init reaches retro_get_memory_data/size. `id` is a
     /// RETRO_MEMORY_* value; it resolves through the session owner's Core.
     static void RC_CCONV GetCoreMemoryInfo(uint32_t id, rc_libretro_core_memory_info_t* info);
@@ -211,8 +206,7 @@ private:
     static void RC_CCONV LookupUnlocksResponse(const rc_api_server_response_t* response, void* userdata);
 
     /// Send one built request through the HTTP bridge, with `step` to receive it.
-    void DispatchLookup(const rc_api_request_t& request,
-                        rc_client_server_callback_t step, Lookup* state);
+    void DispatchLookup(const rc_api_request_t& request, rc_client_server_callback_t step, Lookup* state);
     /// Emit the result and drop the lookup. `error` empty means it worked.
     void FinishLookup(Lookup* state, const godot::String& error);
 

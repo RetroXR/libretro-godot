@@ -19,7 +19,10 @@ static int g_failures = 0;
 static void Check(bool ok, const char* what)
 {
     std::printf("  %s  %s\n", ok ? "PASS" : "FAIL", what);
-    if (!ok) ++g_failures;
+    if (!ok)
+    {
+        ++g_failures;
+    }
 }
 
 // What a core's frame_raw_framebuffer would have been handed.
@@ -42,9 +45,18 @@ struct Seen
 };
 
 // As mGBA's _updateCamera and its mCOLOR_XRGB8 reader take a pixel apart.
-static unsigned Red(uint32_t p)   { return (p >> 16) & 0xffu; }
-static unsigned Green(uint32_t p) { return (p >> 8) & 0xffu; }
-static unsigned Blue(uint32_t p)  { return p & 0xffu; }
+static unsigned Red(uint32_t p)
+{
+    return (p >> 16) & 0xffu;
+}
+static unsigned Green(uint32_t p)
+{
+    return (p >> 8) & 0xffu;
+}
+static unsigned Blue(uint32_t p)
+{
+    return p & 0xffu;
+}
 
 // Every pixel different from every other, and no channel equal to another's, so
 // a flip, a mirror or a swapped pair of channels cannot land on the same values.
@@ -68,11 +80,15 @@ static std::vector<uint8_t> Picture(unsigned width, unsigned height, unsigned se
 static bool AllBlank(const Seen& seen)
 {
     if (seen.pixels.empty())
+    {
         return false;
+    }
     for (uint32_t p : seen.pixels)
     {
         if (p != CameraStream::k_blank)
+        {
             return false;
+        }
     }
     return true;
 }

@@ -36,7 +36,7 @@ class D3D12Context;
 
 class VideoHandler
 {
-public:
+  public:
     VideoHandler();
     ~VideoHandler();
 
@@ -85,7 +85,8 @@ public:
     void MainTick();
 
     void SetImageFormat(godot::Image::Format format);
-    void CreateTexture(int32_t width, int32_t height, godot::Image::Format image_format, godot::PackedByteArray pixel_data, bool flip_y);
+    void CreateTexture(int32_t width, int32_t height, godot::Image::Format image_format,
+                       godot::PackedByteArray pixel_data, bool flip_y);
     void UpdateTexture(godot::PackedByteArray pixel_data, int32_t width, int32_t height, bool flip_y);
 
     // Cumulative CPU wall times for transfer stages. Readback wait/copy are
@@ -176,7 +177,7 @@ public:
     static void SetPreferredHwRender(retro_hw_context_type type);
     static retro_hw_context_type GetPreferredHwRenderType();
 
-private:
+  private:
     VideoTransferStats m_transfer_stats;
     Xenu::FrameLumaRing m_frame_luma;
     bool m_frame_luma_hw_logged = false;
@@ -193,8 +194,8 @@ private:
     /// that no longer fits.
     std::shared_ptr<SharedFrameRing> SharedRingForFrame(Wrapper* wrapper, uint32_t width, uint32_t height);
     /// Emulation thread: `slot` of `ring` holds a finished frame; show it.
-    void ShowShared(Wrapper* wrapper, const std::shared_ptr<SharedFrameRing>& ring, int slot,
-                    uint32_t width, uint32_t height);
+    void ShowShared(Wrapper* wrapper, const std::shared_ptr<SharedFrameRing>& ring, int slot, uint32_t width,
+                    uint32_t height);
     std::shared_ptr<SharedFrameRing> CurrentSharedRing();
     /// Emulation thread, D3D11/D3D12 (Windows): the producer owns the shared
     /// memory, so it makes the slots and Godot imports their NT handles. Makes,
@@ -268,7 +269,7 @@ private:
     // geometry (azahar does this on some inputs) doesn't spam an identical log.
     unsigned m_last_geom_w = 0;
     unsigned m_last_geom_h = 0;
-    float    m_last_geom_aspect = 0.0f;
+    float m_last_geom_aspect = 0.0f;
 
     // Guarded by its own mutex: the writer is the emulation thread, the reader
     // the main thread, and the struct is several fields wide.
@@ -279,25 +280,24 @@ private:
     std::atomic<uint32_t> m_geometry_serial{0};
 
     /// Apply `edit` to the geometry and bump the serial if it changed anything.
-    template <typename Edit>
-    void EditGeometry(Edit&& edit);
+    template <typename Edit> void EditGeometry(Edit&& edit);
 
-    void QueueFrame(Wrapper* wrapper, godot::PackedByteArray pixel_data,
-                    uint32_t width, uint32_t height, bool flip_y);
+    void QueueFrame(Wrapper* wrapper, godot::PackedByteArray pixel_data, uint32_t width, uint32_t height, bool flip_y);
     void DestroyHwRenderContext();
 };
 
-template <typename Edit>
-void VideoHandler::EditGeometry(Edit&& edit)
+template <typename Edit> void VideoHandler::EditGeometry(Edit&& edit)
 {
     std::lock_guard<std::mutex> lock(m_geometry_mutex);
     const VideoGeometry before = m_geometry;
     edit(m_geometry);
     const VideoGeometry& g = m_geometry;
     if (g.base_width != before.base_width || g.base_height != before.base_height ||
-        g.core_aspect != before.core_aspect || g.rotation != before.rotation ||
-        g.frame_width != before.frame_width || g.frame_height != before.frame_height)
+        g.core_aspect != before.core_aspect || g.rotation != before.rotation || g.frame_width != before.frame_width ||
+        g.frame_height != before.frame_height)
+    {
         m_geometry_serial.fetch_add(1, std::memory_order_release);
+    }
 }
 
 }

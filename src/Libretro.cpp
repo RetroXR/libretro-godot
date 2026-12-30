@@ -67,22 +67,28 @@ void Libretro::StartContent(String root_directory, String core_name, String game
     // the new core would reuse. Bounded, because a core that will not unwind would
     // otherwise hang the caller (a reset, a netplay restart) forever.
     if (!m_wrapper->StopEmulationThreadBounded(kStopBudgetMs))
+    {
         AbandonWrapper();
+    }
     m_wrapper->StartContent(root_directory.utf8().get_data(), core_name.utf8().get_data(), game_path.utf8().get_data());
 }
 
-void Libretro::StartSubsystemContent(String root_directory, String core_name, String game_path,
-                                     String subsystem_ident, const PackedStringArray& subsystem_paths)
+void Libretro::StartSubsystemContent(String root_directory, String core_name, String game_path, String subsystem_ident,
+                                     const PackedStringArray& subsystem_paths)
 {
     // Same teardown contract as StartContent: the previous run owns the handlers
     // this one would reuse.
     if (!m_wrapper->StopEmulationThreadBounded(kStopBudgetMs))
+    {
         AbandonWrapper();
+    }
 
     std::vector<std::string> paths;
     paths.reserve(static_cast<size_t>(subsystem_paths.size()));
     for (int i = 0; i < subsystem_paths.size(); ++i)
+    {
         paths.emplace_back(subsystem_paths[i].utf8().get_data());
+    }
 
     m_wrapper->StartSubsystemContent(root_directory.utf8().get_data(), core_name.utf8().get_data(),
                                      game_path.utf8().get_data(), subsystem_ident.utf8().get_data(), paths);
@@ -116,10 +122,14 @@ Array Libretro::GetVideoViews() const
 {
     Array out;
     if (!m_wrapper)
+    {
         return out;
+    }
     const VideoGeometry g = m_wrapper->GetVideoGeometry();
     if (g.frame_width == 0 || g.frame_height == 0)
+    {
         return out;
+    }
     const float fw = static_cast<float>(g.frame_width);
     const float fh = static_cast<float>(g.frame_height);
     for (const VideoView& v : m_wrapper->GetVideoViews())
@@ -162,7 +172,9 @@ Ref<Image> Libretro::GetVideoImage() const
 void Libretro::SetAudioPlaying(bool playing)
 {
     if (m_wrapper)
+    {
         m_wrapper->SetAudioPlaying(playing);
+    }
 }
 
 void Libretro::SetCoreOption(const godot::String& key, const godot::String& value)
@@ -198,87 +210,114 @@ void Libretro::SetPreferredHwRender(int context_type)
 godot::PackedInt32Array Libretro::GetAudioVoiceIds()
 {
     if (!m_wrapper || !m_wrapper->m_audio_handler)
+    {
         return godot::PackedInt32Array();
+    }
     return m_wrapper->m_audio_handler->GetVoiceIds();
 }
 
 int Libretro::GetControllerAudioVoiceId(int port, int index)
 {
     if (!m_wrapper || !m_wrapper->m_audio_handler || port < 0 || index < 0)
+    {
         return -1;
-    return m_wrapper->m_audio_handler->GetControllerVoiceId(0u, static_cast<unsigned>(port), static_cast<unsigned>(index));
+    }
+    return m_wrapper->m_audio_handler->GetControllerVoiceId(0u, static_cast<unsigned>(port),
+                                                            static_cast<unsigned>(index));
 }
 
 int Libretro::GetDeviceAudioVoiceId(int location, int port, int index)
 {
     if (!m_wrapper || !m_wrapper->m_audio_handler || location < 0 || port < 0 || index < 0)
+    {
         return -1;
+    }
     return m_wrapper->m_audio_handler->GetControllerVoiceId(static_cast<unsigned>(location),
-        static_cast<unsigned>(port), static_cast<unsigned>(index));
+                                                            static_cast<unsigned>(port), static_cast<unsigned>(index));
 }
 
 void Libretro::SetControllerAudioStereo(int port, int index, bool stereo)
 {
     if (!m_wrapper || !m_wrapper->m_audio_handler || port < 0 || index < 0)
+    {
         return;
-    m_wrapper->m_audio_handler->SetControllerStereo(0u, static_cast<unsigned>(port), static_cast<unsigned>(index), stereo);
+    }
+    m_wrapper->m_audio_handler->SetControllerStereo(0u, static_cast<unsigned>(port), static_cast<unsigned>(index),
+                                                    stereo);
 }
 
 void Libretro::SetDeviceAudioPlayer(int location, int port, int index, AudioStreamPlayer3D* player)
 {
     if (!m_wrapper || !m_wrapper->m_audio_handler || location < 0 || port < 0 || index < 0)
+    {
         return;
-    m_wrapper->m_audio_handler->SetControllerPlayer(static_cast<unsigned>(location),
-        static_cast<unsigned>(port), static_cast<unsigned>(index), player);
+    }
+    m_wrapper->m_audio_handler->SetControllerPlayer(static_cast<unsigned>(location), static_cast<unsigned>(port),
+                                                    static_cast<unsigned>(index), player);
 }
 
 bool Libretro::IsDeviceAudioOnPlayer(int location, int port, int index)
 {
     if (!m_wrapper || !m_wrapper->m_audio_handler || location < 0 || port < 0 || index < 0)
+    {
         return false;
+    }
     return m_wrapper->m_audio_handler->IsControllerOnPlayer(static_cast<unsigned>(location),
-        static_cast<unsigned>(port), static_cast<unsigned>(index));
+                                                            static_cast<unsigned>(port), static_cast<unsigned>(index));
 }
 
 int Libretro::GetControllerAudioRightVoiceId(int port, int index)
 {
     if (!m_wrapper || !m_wrapper->m_audio_handler || port < 0 || index < 0)
+    {
         return -1;
-    return m_wrapper->m_audio_handler->GetControllerRightVoiceId(0u, static_cast<unsigned>(port), static_cast<unsigned>(index));
+    }
+    return m_wrapper->m_audio_handler->GetControllerRightVoiceId(0u, static_cast<unsigned>(port),
+                                                                 static_cast<unsigned>(index));
 }
 
 bool Libretro::IsAudioReady() const
 {
     if (!m_wrapper || !m_wrapper->m_audio_handler)
+    {
         return false;
+    }
     return m_wrapper->m_audio_handler->IsReady();
 }
 
 void Libretro::SetAudioChannelMode(int mode)
 {
     if (!m_wrapper || !m_wrapper->m_audio_handler)
+    {
         return;
+    }
     m_wrapper->m_audio_handler->SetChannelMode(mode);
 }
 
 bool Libretro::SetSurroundEnabled(bool on)
 {
     if (!m_wrapper || !m_wrapper->m_audio_handler)
+    {
         return false;
+    }
     return m_wrapper->m_audio_handler->SetSurroundEnabled(on);
 }
 
 void Libretro::SetSurroundMode(int mode)
 {
     if (!m_wrapper || !m_wrapper->m_audio_handler)
+    {
         return;
+    }
     m_wrapper->m_audio_handler->SetSurroundMode(mode);
 }
 
 bool Libretro::SetSurroundDiscrete(const godot::PackedFloat32Array& matrix)
 {
     if (!m_wrapper || !m_wrapper->m_audio_handler)
+    {
         return false;
+    }
     return m_wrapper->m_audio_handler->SetSurroundDiscrete(matrix);
 }
 
@@ -319,13 +358,9 @@ void Libretro::SetJoypadTriggers(int port, int l2, int r2)
 
 void Libretro::SetJoypadState(int port, int button_mask, int analog_lx, int analog_ly, int analog_rx, int analog_ry)
 {
-    m_wrapper->SetJoypadState(
-        static_cast<uint32_t>(port),
-        static_cast<uint32_t>(button_mask),
-        static_cast<int16_t>(analog_lx),
-        static_cast<int16_t>(analog_ly),
-        static_cast<int16_t>(analog_rx),
-        static_cast<int16_t>(analog_ry));
+    m_wrapper->SetJoypadState(static_cast<uint32_t>(port), static_cast<uint32_t>(button_mask),
+                              static_cast<int16_t>(analog_lx), static_cast<int16_t>(analog_ly),
+                              static_cast<int16_t>(analog_rx), static_cast<int16_t>(analog_ry));
 }
 
 godot::PackedInt32Array Libretro::PeekJoypadState(int port) const
@@ -335,34 +370,33 @@ godot::PackedInt32Array Libretro::PeekJoypadState(int port) const
 
 void Libretro::SetMouseState(int port, int dx, int dy, int buttons)
 {
-    m_wrapper->SetMouseState(static_cast<uint32_t>(port),
-        static_cast<int32_t>(dx), static_cast<int32_t>(dy),
-        static_cast<uint32_t>(buttons));
+    m_wrapper->SetMouseState(static_cast<uint32_t>(port), static_cast<int32_t>(dx), static_cast<int32_t>(dy),
+                             static_cast<uint32_t>(buttons));
 }
 
 void Libretro::SetKeyState(int port, int keycode, bool down, int character)
 {
-    m_wrapper->SetKeyState(static_cast<uint32_t>(port),
-        static_cast<uint32_t>(keycode), down, static_cast<uint32_t>(character));
+    m_wrapper->SetKeyState(static_cast<uint32_t>(port), static_cast<uint32_t>(keycode), down,
+                           static_cast<uint32_t>(character));
 }
 
 int Libretro::GodotKeyToRetroKey(const Ref<InputEventKey>& event) const
 {
     if (event.is_null())
+    {
         return 0;
+    }
     return static_cast<int>(Wrapper::GodotKeyToRetroKey(event));
 }
 
 void Libretro::SetSensorAccel(int port, float x, float y, float z, int index)
 {
-    m_wrapper->SetSensorAccel(static_cast<uint32_t>(port), x, y, z,
-                              static_cast<uint32_t>(index));
+    m_wrapper->SetSensorAccel(static_cast<uint32_t>(port), x, y, z, static_cast<uint32_t>(index));
 }
 
 void Libretro::SetSensorGyro(int port, float x, float y, float z, int index)
 {
-    m_wrapper->SetSensorGyro(static_cast<uint32_t>(port), x, y, z,
-                             static_cast<uint32_t>(index));
+    m_wrapper->SetSensorGyro(static_cast<uint32_t>(port), x, y, z, static_cast<uint32_t>(index));
 }
 
 void Libretro::SetJoypadExtraButtons(int port, int buttons)
@@ -380,22 +414,25 @@ bool Libretro::IsMicrophoneActive() const
     return m_wrapper && m_wrapper->IsMicrophoneActive();
 }
 
-Vector2 Libretro::MeasureMicrophoneLevel(const godot::PackedVector2Array& frames,
-                                         double source_rate, double gain)
+Vector2 Libretro::MeasureMicrophoneLevel(const godot::PackedVector2Array& frames, double source_rate, double gain)
 {
     static_assert(sizeof(Vector2) == 2 * sizeof(float), "Vector2 must be a pair of floats");
     if (frames.is_empty())
+    {
         return Vector2();
-    const MicrophoneLevel level = MicrophoneLevelMeter::Measure(
-        reinterpret_cast<const float*>(frames.ptr()), static_cast<size_t>(frames.size()),
-        source_rate, static_cast<float>(gain));
+    }
+    const MicrophoneLevel level =
+        MicrophoneLevelMeter::Measure(reinterpret_cast<const float*>(frames.ptr()), static_cast<size_t>(frames.size()),
+                                      source_rate, static_cast<float>(gain));
     return Vector2(level.rms, level.peak);
 }
 
 bool Libretro::PushCameraFrame(const godot::PackedByteArray& rgba, int width, int height)
 {
     if (!m_wrapper || width <= 0 || height <= 0)
+    {
         return false;
+    }
     return m_wrapper->PushCameraFrame(rgba, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
 }
 
@@ -416,14 +453,13 @@ Dictionary Libretro::GetCameraStats() const
 
 void Libretro::SetPointerState(int port, int x, int y, bool pressed)
 {
-    m_wrapper->SetPointerState(static_cast<uint32_t>(port),
-        static_cast<int16_t>(x), static_cast<int16_t>(y), pressed);
+    m_wrapper->SetPointerState(static_cast<uint32_t>(port), static_cast<int16_t>(x), static_cast<int16_t>(y), pressed);
 }
 
 void Libretro::SetPointerIndexState(int port, int index, int x, int y, bool pressed)
 {
-    m_wrapper->SetPointerIndexState(static_cast<uint32_t>(port), static_cast<uint32_t>(index),
-        static_cast<int16_t>(x), static_cast<int16_t>(y), pressed);
+    m_wrapper->SetPointerIndexState(static_cast<uint32_t>(port), static_cast<uint32_t>(index), static_cast<int16_t>(x),
+                                    static_cast<int16_t>(y), pressed);
 }
 
 void Libretro::SetNetplayMode(bool enabled, int port_mask, int64_t start_frame)
@@ -441,17 +477,20 @@ void Libretro::SetNetplayRollback(bool enabled, int local_mask, int max_ahead)
     m_wrapper->SetNetplayRollback(enabled, static_cast<uint32_t>(local_mask), max_ahead);
 }
 
-bool Libretro::SetNetplayRollbackGroup(const godot::Array& others,
-                                       const godot::PackedInt32Array& ports)
+bool Libretro::SetNetplayRollbackGroup(const godot::Array& others, const godot::PackedInt32Array& ports)
 {
     if (!m_wrapper || others.is_empty() || ports.size() != others.size() + 1)
+    {
         return false;
+    }
     std::vector<Libretro*> nodes{this};
     for (int i = 0; i < others.size(); ++i)
     {
         Libretro* other = godot::Object::cast_to<Libretro>(others[i]);
         if (!other || !other->m_wrapper || std::find(nodes.begin(), nodes.end(), other) != nodes.end())
+        {
             return false;
+        }
         nodes.push_back(other);
     }
     auto group = std::make_shared<NetplayRollbackGroup>();
@@ -465,7 +504,9 @@ bool Libretro::SetNetplayRollbackGroup(const godot::Array& others,
         if (!nodes[i]->m_wrapper->SetNetplayRollbackGroup(group, i))
         {
             for (Libretro* node : nodes)
+            {
                 node->m_wrapper->SetNetplayRollbackGroup(nullptr, 0);
+            }
             return false;
         }
     }
@@ -475,13 +516,17 @@ bool Libretro::SetNetplayRollbackGroup(const godot::Array& others,
 void Libretro::ClearNetplayRollbackGroup()
 {
     if (m_wrapper)
+    {
         m_wrapper->SetNetplayRollbackGroup(nullptr, 0);
+    }
 }
 
 void Libretro::SetNetplayPowerOnFrame(int64_t frame)
 {
     if (m_wrapper)
+    {
         m_wrapper->SetNetplayPowerOnFrame(frame);
+    }
 }
 
 bool Libretro::ScheduleNetplayLocalMask(int64_t frame, int local_mask)
@@ -509,7 +554,6 @@ void Libretro::SetSramPath(const godot::String& path)
     m_wrapper->SetSramPath(path);
 }
 
-
 void Libretro::SetSramBPath(const godot::String& path, int64_t memory_id)
 {
     m_wrapper->SetSramBPath(path, static_cast<unsigned>(memory_id));
@@ -525,55 +569,46 @@ void Libretro::SetSramRegionPath(int index, const godot::String& path, int64_t o
     m_wrapper->SetSramRegionPath(index, path, offset, length);
 }
 
-
 void Libretro::ClearSramRegion(int index)
 {
     m_wrapper->ClearSramRegion(index);
 }
 
-
-void Libretro::SetSaveRegionPath(int64_t memory_id, const godot::String& path,
-                                 int64_t fallback_offset, int64_t fallback_length)
+void Libretro::SetSaveRegionPath(int64_t memory_id, const godot::String& path, int64_t fallback_offset,
+                                 int64_t fallback_length)
 {
     m_wrapper->SetSaveRegionPath(static_cast<unsigned>(memory_id), path, fallback_offset, fallback_length);
 }
-
 
 void Libretro::SetSaveRegionData(int64_t memory_id, const godot::PackedByteArray& data)
 {
     m_wrapper->SetSaveRegionData(static_cast<unsigned>(memory_id), data);
 }
 
-
 void Libretro::ClearSaveRegion(int64_t memory_id)
 {
     m_wrapper->ClearSaveRegion(static_cast<unsigned>(memory_id));
 }
-
 
 void Libretro::ClearSaveRegions()
 {
     m_wrapper->ClearSaveRegions();
 }
 
-
 void Libretro::SetTransferPak(int port, const godot::String& rom_path, const godot::String& ram_path)
 {
     m_wrapper->SetTransferPak(port, rom_path, ram_path);
 }
-
 
 void Libretro::SetTransferPakClock(int port, const godot::String& rtc_path)
 {
     m_wrapper->SetTransferPakClock(port, rtc_path);
 }
 
-
 void Libretro::ClearTransferPak(int port)
 {
     m_wrapper->ClearTransferPak(port);
 }
-
 
 void Libretro::SetPackPath(const godot::String& path)
 {
@@ -662,8 +697,7 @@ void Libretro::RemoveAccessoryMedia(int64_t reader)
 
 void Libretro::ScheduleDiscOp(int64_t frame, int64_t op, int64_t index, const godot::String& path)
 {
-    m_wrapper->ScheduleDiscOp(frame, static_cast<int32_t>(op),
-        static_cast<uint32_t>(index < 0 ? 0 : index), path);
+    m_wrapper->ScheduleDiscOp(frame, static_cast<int32_t>(op), static_cast<uint32_t>(index < 0 ? 0 : index), path);
 }
 
 Dictionary Libretro::SnapshotMappedRam() const
@@ -674,13 +708,17 @@ Dictionary Libretro::SnapshotMappedRam() const
 void Libretro::SetNetplayCrcInterval(int64_t frames)
 {
     if (m_wrapper)
+    {
         m_wrapper->SetNetplayCrcInterval(frames);
+    }
 }
 
 void Libretro::SetNetplayCrcFromState(bool from_state)
 {
     if (m_wrapper)
+    {
         m_wrapper->SetNetplayCrcFromState(from_state);
+    }
 }
 
 int64_t Libretro::GetFrameCount() const
@@ -741,21 +779,27 @@ Dictionary Libretro::GetPacingStats()
 void Libretro::SetVideoTransferProfiling(bool enabled)
 {
     if (!m_wrapper || !m_wrapper->m_video_handler)
+    {
         return;
+    }
     m_wrapper->m_video_handler->SetTransferProfiling(enabled);
 }
 
 Dictionary Libretro::GetVideoTransferStats() const
 {
     if (!m_wrapper || !m_wrapper->m_video_handler)
+    {
         return Dictionary();
+    }
     return m_wrapper->m_video_handler->GetTransferStats();
 }
 
 void Libretro::SetFrameLumaWatch(bool enabled)
 {
     if (!m_wrapper || !m_wrapper->m_video_handler)
+    {
         return;
+    }
     m_wrapper->m_video_handler->FrameLuma().SetArmed(enabled);
 }
 
@@ -763,11 +807,15 @@ PackedFloat32Array Libretro::TakeFrameLuma()
 {
     PackedFloat32Array out;
     if (!m_wrapper || !m_wrapper->m_video_handler)
+    {
         return out;
+    }
     const std::vector<float> got = m_wrapper->m_video_handler->FrameLuma().Take();
     out.resize(static_cast<int64_t>(got.size()));
     for (size_t i = 0; i < got.size(); ++i)
+    {
         out.set(static_cast<int64_t>(i), got[i]);
+    }
     return out;
 }
 
@@ -782,14 +830,18 @@ void Libretro::_exit_tree()
     // waiting for it here is what turned a wedged Dolphin into an application
     // that could not even quit itself.
     if (!m_wrapper->ShutdownForExit(kStopBudgetMs))
+    {
         AbandonWrapper();
+    }
 }
 
 bool Libretro::RaClaimSession(int console_id)
 {
     RetroAchievements* ra = RetroAchievements::GetSingleton();
     if (ra == nullptr || console_id <= 0)
+    {
         return false;
+    }
     return ra->ClaimSession(m_wrapper.get(), static_cast<uint32_t>(console_id));
 }
 
@@ -811,14 +863,16 @@ void Libretro::_process(double delta)
     {
         m_ra_idle_accumulator = 0.0;
         if (RetroAchievements* ra = RetroAchievements::GetSingleton())
+        {
             ra->Idle();
+        }
     }
 }
 
 void Libretro::NotifyOptionsReady()
 {
-    auto categories     = ConvertOptionCategories(m_wrapper->GetOptionCategories());
-    auto definitions    = ConvertOptionDefinitions(m_wrapper->GetOptionDefinitions());
+    auto categories = ConvertOptionCategories(m_wrapper->GetOptionCategories());
+    auto definitions = ConvertOptionDefinitions(m_wrapper->GetOptionDefinitions());
     auto current_values = ConvertOptionValues(m_wrapper->GetOptionValues());
     call_deferred("emit_signal", "options_ready", categories, definitions, current_values);
 }
@@ -853,11 +907,13 @@ int WiiUpdateProgressTrampoline(void* userdata, size_t processed, size_t total, 
 {
     const Callable& progress = *static_cast<const Callable*>(userdata);
     if (!progress.is_valid())
+    {
         return 1;
+    }
     char title_hex[17];
     std::snprintf(title_hex, sizeof(title_hex), "%016llx", static_cast<unsigned long long>(title_id));
-    const Variant keep_going = progress.call(static_cast<int64_t>(processed), static_cast<int64_t>(total),
-                                             String(title_hex));
+    const Variant keep_going =
+        progress.call(static_cast<int64_t>(processed), static_cast<int64_t>(total), String(title_hex));
     // Anything but an explicit false carries on: a callback that returns nothing
     // must not cancel the install.
     return keep_going.get_type() == Variant::BOOL && !static_cast<bool>(keep_going) ? 0 : 1;
@@ -866,24 +922,27 @@ int WiiUpdateProgressTrampoline(void* userdata, size_t processed, size_t total, 
 
 bool Libretro::CoreHasExport(const String& root_directory, const String& core_name, const String& symbol)
 {
-    const std::string core_path = Wrapper::ResolveCorePath(
-        std::string(root_directory.utf8().get_data()), std::string(core_name.utf8().get_data()));
+    const std::string core_path = Wrapper::ResolveCorePath(std::string(root_directory.utf8().get_data()),
+                                                           std::string(core_name.utf8().get_data()));
     if (!Xenu::IsRegularFile(Xenu::PathFromUtf8(core_path)))
+    {
         return false;
+    }
     void* handle = Xenu::DynLib_Open(core_path.c_str());
     if (!handle)
+    {
         return false;
+    }
     const bool found = Xenu::DynLib_Sym(handle, symbol.utf8().get_data()) != nullptr;
     Xenu::DynLib_Close(handle);
     return found;
 }
 
-int32_t Libretro::RunWiiSystemUpdate(const String& root_directory, const String& core_name,
-                                     const String& user_dir, const String& sys_dir,
-                                     const String& region, const Callable& progress)
+int32_t Libretro::RunWiiSystemUpdate(const String& root_directory, const String& core_name, const String& user_dir,
+                                     const String& sys_dir, const String& region, const Callable& progress)
 {
-    const std::string core_path = Wrapper::ResolveCorePath(
-        std::string(root_directory.utf8().get_data()), std::string(core_name.utf8().get_data()));
+    const std::string core_path = Wrapper::ResolveCorePath(std::string(root_directory.utf8().get_data()),
+                                                           std::string(core_name.utf8().get_data()));
     void* handle = Xenu::DynLib_Open(core_path.c_str());
     if (!handle)
     {
@@ -897,9 +956,8 @@ int32_t Libretro::RunWiiSystemUpdate(const String& root_directory, const String&
         Xenu::DynLib_Close(handle);
         return -2;
     }
-    const int result = update(user_dir.utf8().get_data(), sys_dir.utf8().get_data(),
-                              region.utf8().get_data(), &WiiUpdateProgressTrampoline,
-                              const_cast<Callable*>(&progress));
+    const int result = update(user_dir.utf8().get_data(), sys_dir.utf8().get_data(), region.utf8().get_data(),
+                              &WiiUpdateProgressTrampoline, const_cast<Callable*>(&progress));
     Xenu::DynLib_Close(handle);
     return result;
 }
@@ -916,9 +974,10 @@ Dictionary Libretro::PeekCoreOptions(const String& root_directory, const String&
     // so a core that decides what to publish from what it finds in them decides it
     // here the way it will decide it at launch.
     Xenu::PeekDirectories directories;
-    directories.system_directory      = Xenu::PathToUtf8(Xenu::PathFromUtf8(root) / "system" / Xenu::PathFromUtf8(core));
-    directories.save_directory        = Xenu::PathToUtf8(Xenu::PathFromUtf8(root) / "save" / Xenu::PathFromUtf8(core));
-    directories.core_assets_directory = Xenu::PathToUtf8(Xenu::PathFromUtf8(root) / "core_assets" / Xenu::PathFromUtf8(core));
+    directories.system_directory = Xenu::PathToUtf8(Xenu::PathFromUtf8(root) / "system" / Xenu::PathFromUtf8(core));
+    directories.save_directory = Xenu::PathToUtf8(Xenu::PathFromUtf8(root) / "save" / Xenu::PathFromUtf8(core));
+    directories.core_assets_directory =
+        Xenu::PathToUtf8(Xenu::PathFromUtf8(root) / "core_assets" / Xenu::PathFromUtf8(core));
 
     // Qualified: the member function name would otherwise hide the free one.
     OptionsHandler options;
@@ -928,11 +987,13 @@ Dictionary Libretro::PeekCoreOptions(const String& root_directory, const String&
     // must not create a defaults file or touch another running instance.
     options.SetPersistencePath(Xenu::PathToUtf8(options_path), false);
     if (!Xenu::PeekCoreOptions(core_path, directories, options))
+    {
         return result;
+    }
 
-    result["categories"]  = ConvertOptionCategories(options.GetCategories());
+    result["categories"] = ConvertOptionCategories(options.GetCategories());
     result["definitions"] = ConvertOptionDefinitions(options.GetDefinitions());
-    result["values"]      = ConvertOptionValues(options.GetValues());
+    result["values"] = ConvertOptionValues(options.GetValues());
     return result;
 }
 
@@ -978,17 +1039,23 @@ Dictionary Libretro::ConvertOptionValues(const std::unordered_map<std::string, s
 {
     Dictionary result;
     for (const auto& [key, value] : values)
+    {
         result[String::utf8(key.c_str())] = String::utf8(value.c_str());
+    }
     return result;
 }
 
 void Libretro::_bind_methods()
 {
-    ClassDB::bind_method(D_METHOD("ConnectOptionsReady", "callable", "flags"), &Libretro::ConnectOptionsReady, DEFVAL(0u));
+    ClassDB::bind_method(D_METHOD("ConnectOptionsReady", "callable", "flags"), &Libretro::ConnectOptionsReady,
+                         DEFVAL(0u));
     ClassDB::bind_method(D_METHOD("StartContent", "root_directory", "core_name", "game_path"), &Libretro::StartContent);
-    ClassDB::bind_method(D_METHOD("StartSubsystemContent", "root_directory", "core_name", "game_path", "subsystem_ident", "subsystem_paths"), &Libretro::StartSubsystemContent);
+    ClassDB::bind_method(D_METHOD("StartSubsystemContent", "root_directory", "core_name", "game_path",
+                                  "subsystem_ident", "subsystem_paths"),
+                         &Libretro::StartSubsystemContent);
     ClassDB::bind_method(D_METHOD("StopContent"), &Libretro::StopContent);
-    ClassDB::bind_method(D_METHOD("LinkConnect", "other", "port", "other_port"), &Libretro::LinkConnect, DEFVAL(0u), DEFVAL(0u));
+    ClassDB::bind_method(D_METHOD("LinkConnect", "other", "port", "other_port"), &Libretro::LinkConnect, DEFVAL(0u),
+                         DEFVAL(0u));
     ClassDB::bind_method(D_METHOD("LinkDisconnect", "port"), &Libretro::LinkDisconnect, DEFVAL(0u));
     ClassDB::bind_method(D_METHOD("LinkConnectGroup", "others", "ports"), &Libretro::LinkConnectGroup);
     ClassDB::bind_method(D_METHOD("LinkCaptureBus"), &Libretro::LinkCaptureBus);
@@ -1002,26 +1069,36 @@ void Libretro::_bind_methods()
     ClassDB::bind_method(D_METHOD("GetVideoGeometrySerial"), &Libretro::GetVideoGeometrySerial);
     ClassDB::bind_method(D_METHOD("GetVideoViews"), &Libretro::GetVideoViews);
     ClassDB::bind_method(D_METHOD("HasControllerScreens"), &Libretro::HasControllerScreens);
-    ClassDB::bind_method(D_METHOD("GetControllerScreenTexture", "port", "index"), &Libretro::GetControllerScreenTexture, DEFVAL(0));
-    ClassDB::bind_method(D_METHOD("GetDeviceScreenTexture", "location", "port", "index"), &Libretro::GetDeviceScreenTexture, DEFVAL(0));
+    ClassDB::bind_method(D_METHOD("GetControllerScreenTexture", "port", "index"), &Libretro::GetControllerScreenTexture,
+                         DEFVAL(0));
+    ClassDB::bind_method(D_METHOD("GetDeviceScreenTexture", "location", "port", "index"),
+                         &Libretro::GetDeviceScreenTexture, DEFVAL(0));
     ClassDB::bind_method(D_METHOD("GetVideoImage"), &Libretro::GetVideoImage);
     ClassDB::bind_method(D_METHOD("SetAudioPlaying", "playing"), &Libretro::SetAudioPlaying);
     ClassDB::bind_method(D_METHOD("SetCoreOption", "key", "value"), &Libretro::SetCoreOption);
     ClassDB::bind_method(D_METHOD("PeekCoreOptions", "root_directory", "core_name"), &Libretro::PeekCoreOptions);
     ClassDB::bind_method(D_METHOD("SetInputEnabled", "enabled"), &Libretro::SetInputEnabled);
-    ClassDB::bind_static_method("Libretro", D_METHOD("SetPreferredHwRender", "context_type"), &Libretro::SetPreferredHwRender);
-    ClassDB::bind_static_method("Libretro", D_METHOD("SetNoContentPassesNull", "passes_null"), &Libretro::SetNoContentPassesNull);
+    ClassDB::bind_static_method("Libretro", D_METHOD("SetPreferredHwRender", "context_type"),
+                                &Libretro::SetPreferredHwRender);
+    ClassDB::bind_static_method("Libretro", D_METHOD("SetNoContentPassesNull", "passes_null"),
+                                &Libretro::SetNoContentPassesNull);
     ClassDB::bind_static_method("Libretro", D_METHOD("SetUsername", "username"), &Libretro::SetUsername);
     ClassDB::bind_static_method("Libretro", D_METHOD("SetLanguage", "language"), &Libretro::SetLanguage);
     ClassDB::bind_method(D_METHOD("GetControllerInfo"), &Libretro::GetControllerInfo);
     ClassDB::bind_method(D_METHOD("GetInputDescriptors"), &Libretro::GetInputDescriptors);
     ClassDB::bind_method(D_METHOD("GetAudioVoiceIds"), &Libretro::GetAudioVoiceIds);
-    ClassDB::bind_method(D_METHOD("GetControllerAudioVoiceId", "port", "index"), &Libretro::GetControllerAudioVoiceId, DEFVAL(0));
-    ClassDB::bind_method(D_METHOD("GetDeviceAudioVoiceId", "location", "port", "index"), &Libretro::GetDeviceAudioVoiceId, DEFVAL(0));
-    ClassDB::bind_method(D_METHOD("SetControllerAudioStereo", "port", "index", "stereo"), &Libretro::SetControllerAudioStereo);
-    ClassDB::bind_method(D_METHOD("GetControllerAudioRightVoiceId", "port", "index"), &Libretro::GetControllerAudioRightVoiceId, DEFVAL(0));
-    ClassDB::bind_method(D_METHOD("SetDeviceAudioPlayer", "location", "port", "index", "player"), &Libretro::SetDeviceAudioPlayer);
-    ClassDB::bind_method(D_METHOD("IsDeviceAudioOnPlayer", "location", "port", "index"), &Libretro::IsDeviceAudioOnPlayer);
+    ClassDB::bind_method(D_METHOD("GetControllerAudioVoiceId", "port", "index"), &Libretro::GetControllerAudioVoiceId,
+                         DEFVAL(0));
+    ClassDB::bind_method(D_METHOD("GetDeviceAudioVoiceId", "location", "port", "index"),
+                         &Libretro::GetDeviceAudioVoiceId, DEFVAL(0));
+    ClassDB::bind_method(D_METHOD("SetControllerAudioStereo", "port", "index", "stereo"),
+                         &Libretro::SetControllerAudioStereo);
+    ClassDB::bind_method(D_METHOD("GetControllerAudioRightVoiceId", "port", "index"),
+                         &Libretro::GetControllerAudioRightVoiceId, DEFVAL(0));
+    ClassDB::bind_method(D_METHOD("SetDeviceAudioPlayer", "location", "port", "index", "player"),
+                         &Libretro::SetDeviceAudioPlayer);
+    ClassDB::bind_method(D_METHOD("IsDeviceAudioOnPlayer", "location", "port", "index"),
+                         &Libretro::IsDeviceAudioOnPlayer);
     ClassDB::bind_method(D_METHOD("IsAudioReady"), &Libretro::IsAudioReady);
     ClassDB::bind_method(D_METHOD("SetAudioChannelMode", "mode"), &Libretro::SetAudioChannelMode);
     ClassDB::bind_method(D_METHOD("SetSurroundEnabled", "on"), &Libretro::SetSurroundEnabled);
@@ -1031,49 +1108,58 @@ void Libretro::_bind_methods()
     ClassDB::bind_method(D_METHOD("SetLightgunPosition", "port", "x", "y"), &Libretro::SetLightgunPosition);
     ClassDB::bind_method(D_METHOD("SetLightgunIsOffscreen", "port", "offscreen"), &Libretro::SetLightgunIsOffscreen);
     ClassDB::bind_method(D_METHOD("SetLightgunButton", "port", "button_id", "pressed"), &Libretro::SetLightgunButton);
-    ClassDB::bind_method(D_METHOD("SetJoypadState", "port", "button_mask", "analog_lx", "analog_ly", "analog_rx", "analog_ry"), &Libretro::SetJoypadState);
+    ClassDB::bind_method(
+        D_METHOD("SetJoypadState", "port", "button_mask", "analog_lx", "analog_ly", "analog_rx", "analog_ry"),
+        &Libretro::SetJoypadState);
     ClassDB::bind_method(D_METHOD("SetJoypadTriggers", "port", "l2", "r2"), &Libretro::SetJoypadTriggers);
     ClassDB::bind_method(D_METHOD("PeekJoypadState", "port"), &Libretro::PeekJoypadState);
     ClassDB::bind_method(D_METHOD("SetMouseState", "port", "dx", "dy", "buttons"), &Libretro::SetMouseState);
     ClassDB::bind_method(D_METHOD("SetKeyState", "port", "keycode", "down", "character"), &Libretro::SetKeyState);
     ClassDB::bind_method(D_METHOD("GodotKeyToRetroKey", "event"), &Libretro::GodotKeyToRetroKey);
-    ClassDB::bind_method(D_METHOD("SetSensorAccel", "port", "x", "y", "z", "index"), &Libretro::SetSensorAccel, DEFVAL(0));
-    ClassDB::bind_method(D_METHOD("SetSensorGyro", "port", "x", "y", "z", "index"), &Libretro::SetSensorGyro, DEFVAL(0));
+    ClassDB::bind_method(D_METHOD("SetSensorAccel", "port", "x", "y", "z", "index"), &Libretro::SetSensorAccel,
+                         DEFVAL(0));
+    ClassDB::bind_method(D_METHOD("SetSensorGyro", "port", "x", "y", "z", "index"), &Libretro::SetSensorGyro,
+                         DEFVAL(0));
     ClassDB::bind_method(D_METHOD("SetPointerState", "port", "x", "y", "pressed"), &Libretro::SetPointerState);
-    ClassDB::bind_method(D_METHOD("SetPointerIndexState", "port", "index", "x", "y", "pressed"), &Libretro::SetPointerIndexState);
+    ClassDB::bind_method(D_METHOD("SetPointerIndexState", "port", "index", "x", "y", "pressed"),
+                         &Libretro::SetPointerIndexState);
     ClassDB::bind_method(D_METHOD("SetJoypadExtraButtons", "port", "buttons"), &Libretro::SetJoypadExtraButtons);
-    ClassDB::bind_method(D_METHOD("PushMicrophoneFrames", "frames", "source_rate", "gain"), &Libretro::PushMicrophoneFrames, DEFVAL(1.0));
+    ClassDB::bind_method(D_METHOD("PushMicrophoneFrames", "frames", "source_rate", "gain"),
+                         &Libretro::PushMicrophoneFrames, DEFVAL(1.0));
     ClassDB::bind_method(D_METHOD("IsMicrophoneActive"), &Libretro::IsMicrophoneActive);
     ClassDB::bind_static_method("Libretro", D_METHOD("MeasureMicrophoneLevel", "frames", "source_rate", "gain"),
-        &Libretro::MeasureMicrophoneLevel, DEFVAL(1.0));
+                                &Libretro::MeasureMicrophoneLevel, DEFVAL(1.0));
     ClassDB::bind_method(D_METHOD("PushCameraFrame", "rgba", "width", "height"), &Libretro::PushCameraFrame);
     ClassDB::bind_method(D_METHOD("IsCameraActive"), &Libretro::IsCameraActive);
     ClassDB::bind_method(D_METHOD("GetCameraFrameSize"), &Libretro::GetCameraFrameSize);
     ClassDB::bind_method(D_METHOD("GetCameraStats"), &Libretro::GetCameraStats);
-    ClassDB::bind_static_method("Libretro",
-        D_METHOD("CoreHasExport", "root_directory", "core_name", "symbol"), &Libretro::CoreHasExport);
-    ClassDB::bind_static_method("Libretro",
+    ClassDB::bind_static_method("Libretro", D_METHOD("CoreHasExport", "root_directory", "core_name", "symbol"),
+                                &Libretro::CoreHasExport);
+    ClassDB::bind_static_method(
+        "Libretro",
         D_METHOD("RunWiiSystemUpdate", "root_directory", "core_name", "user_dir", "sys_dir", "region", "progress"),
         &Libretro::RunWiiSystemUpdate);
     ClassDB::bind_method(D_METHOD("SetNetplayMode", "enabled", "port_mask", "start_frame"), &Libretro::SetNetplayMode);
     ClassDB::bind_method(D_METHOD("PostNetplayInputs", "frame", "inputs"), &Libretro::PostNetplayInputs);
-    ClassDB::bind_method(D_METHOD("SetNetplayRollback", "enabled", "local_mask", "max_ahead"), &Libretro::SetNetplayRollback);
+    ClassDB::bind_method(D_METHOD("SetNetplayRollback", "enabled", "local_mask", "max_ahead"),
+                         &Libretro::SetNetplayRollback);
     ClassDB::bind_method(D_METHOD("SetNetplayRollbackGroup", "others", "ports"), &Libretro::SetNetplayRollbackGroup);
     ClassDB::bind_method(D_METHOD("ClearNetplayRollbackGroup"), &Libretro::ClearNetplayRollbackGroup);
     ClassDB::bind_method(D_METHOD("SetNetplayPowerOnFrame", "frame"), &Libretro::SetNetplayPowerOnFrame);
-    ClassDB::bind_method(D_METHOD("ScheduleNetplayLocalMask", "frame", "local_mask"), &Libretro::ScheduleNetplayLocalMask);
+    ClassDB::bind_method(D_METHOD("ScheduleNetplayLocalMask", "frame", "local_mask"),
+                         &Libretro::ScheduleNetplayLocalMask);
     ClassDB::bind_method(D_METHOD("TakeNetplayLocalRecords"), &Libretro::TakeNetplayLocalRecords);
     ClassDB::bind_method(D_METHOD("RequestSaveState", "context"), &Libretro::RequestSaveState,
-        DEFVAL(static_cast<int64_t>(RETRO_SAVESTATE_CONTEXT_NORMAL)));
+                         DEFVAL(static_cast<int64_t>(RETRO_SAVESTATE_CONTEXT_NORMAL)));
     ClassDB::bind_method(D_METHOD("RequestLoadState", "data", "frame", "context"), &Libretro::RequestLoadState,
-        DEFVAL(static_cast<int64_t>(RETRO_SAVESTATE_CONTEXT_NORMAL)));
+                         DEFVAL(static_cast<int64_t>(RETRO_SAVESTATE_CONTEXT_NORMAL)));
     // libretro's retro_savestate_context, for RequestSaveState/RequestLoadState.
-    ClassDB::bind_integer_constant(get_class_static(), StringName(),
-        "SAVESTATE_CONTEXT_NORMAL", RETRO_SAVESTATE_CONTEXT_NORMAL);
-    ClassDB::bind_integer_constant(get_class_static(), StringName(),
-        "SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE", RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE);
-    ClassDB::bind_integer_constant(get_class_static(), StringName(),
-        "SAVESTATE_CONTEXT_ROLLBACK_NETPLAY", RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY);
+    ClassDB::bind_integer_constant(get_class_static(), StringName(), "SAVESTATE_CONTEXT_NORMAL",
+                                   RETRO_SAVESTATE_CONTEXT_NORMAL);
+    ClassDB::bind_integer_constant(get_class_static(), StringName(), "SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE",
+                                   RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE);
+    ClassDB::bind_integer_constant(get_class_static(), StringName(), "SAVESTATE_CONTEXT_ROLLBACK_NETPLAY",
+                                   RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY);
     ClassDB::bind_method(D_METHOD("SnapshotMappedRam"), &Libretro::SnapshotMappedRam);
     ClassDB::bind_method(D_METHOD("SetNetplayCrcInterval", "frames"), &Libretro::SetNetplayCrcInterval);
     ClassDB::bind_method(D_METHOD("SetNetplayCrcFromState", "from_state"), &Libretro::SetNetplayCrcFromState);
@@ -1095,17 +1181,19 @@ void Libretro::_bind_methods()
     ClassDB::bind_method(D_METHOD("SetSramPath", "path"), &Libretro::SetSramPath);
     ClassDB::bind_method(D_METHOD("SetPackPath", "path"), &Libretro::SetPackPath);
     ClassDB::bind_method(D_METHOD("SetSramBPath", "path", "memory_id"), &Libretro::SetSramBPath,
-        DEFVAL(static_cast<int64_t>(Wrapper::SRAM_B_SUFAMI_TURBO)));
+                         DEFVAL(static_cast<int64_t>(Wrapper::SRAM_B_SUFAMI_TURBO)));
     ClassDB::bind_method(D_METHOD("SetRtcPath", "path"), &Libretro::SetRtcPath);
     // Named so a caller passes a region rather than a magic number; each core
     // publishes its own id for a second save region.
-    ClassDB::bind_integer_constant(get_class_static(), StringName(),
-        "SRAM_B_SUFAMI_TURBO", Wrapper::SRAM_B_SUFAMI_TURBO);
-    ClassDB::bind_integer_constant(get_class_static(), StringName(),
-        "SRAM_B_PCSX_MEMCARD2", Wrapper::SRAM_B_PCSX_MEMCARD2);
-    ClassDB::bind_method(D_METHOD("SetSramRegionPath", "index", "path", "offset", "length"), &Libretro::SetSramRegionPath);
+    ClassDB::bind_integer_constant(get_class_static(), StringName(), "SRAM_B_SUFAMI_TURBO",
+                                   Wrapper::SRAM_B_SUFAMI_TURBO);
+    ClassDB::bind_integer_constant(get_class_static(), StringName(), "SRAM_B_PCSX_MEMCARD2",
+                                   Wrapper::SRAM_B_PCSX_MEMCARD2);
+    ClassDB::bind_method(D_METHOD("SetSramRegionPath", "index", "path", "offset", "length"),
+                         &Libretro::SetSramRegionPath);
     ClassDB::bind_method(D_METHOD("ClearSramRegion", "index"), &Libretro::ClearSramRegion);
-    ClassDB::bind_method(D_METHOD("SetSaveRegionPath", "memory_id", "path", "fallback_offset", "fallback_length"), &Libretro::SetSaveRegionPath);
+    ClassDB::bind_method(D_METHOD("SetSaveRegionPath", "memory_id", "path", "fallback_offset", "fallback_length"),
+                         &Libretro::SetSaveRegionPath);
     ClassDB::bind_method(D_METHOD("SetSaveRegionData", "memory_id", "data"), &Libretro::SetSaveRegionData);
     ClassDB::bind_method(D_METHOD("ClearSaveRegion", "memory_id"), &Libretro::ClearSaveRegion);
     ClassDB::bind_method(D_METHOD("ClearSaveRegions"), &Libretro::ClearSaveRegions);
@@ -1133,36 +1221,25 @@ void Libretro::_bind_methods()
     ClassDB::bind_method(D_METHOD("RaClaimSession", "console_id"), &Libretro::RaClaimSession);
     ClassDB::bind_method(D_METHOD("RaHoldsSession"), &Libretro::RaHoldsSession);
 
-    ADD_SIGNAL(MethodInfo("savestate_ready",
-        PropertyInfo(Variant::PACKED_BYTE_ARRAY, "data"),
-        PropertyInfo(Variant::INT, "frame")));
+    ADD_SIGNAL(MethodInfo("savestate_ready", PropertyInfo(Variant::PACKED_BYTE_ARRAY, "data"),
+                          PropertyInfo(Variant::INT, "frame")));
     ADD_SIGNAL(MethodInfo("savestate_loaded", PropertyInfo(Variant::BOOL, "ok")));
-    ADD_SIGNAL(MethodInfo("disk_control_ready",
-        PropertyInfo(Variant::BOOL, "has_control"),
-        PropertyInfo(Variant::INT, "count"),
-        PropertyInfo(Variant::INT, "current_index"),
-        PropertyInfo(Variant::BOOL, "ejected")));
+    ADD_SIGNAL(MethodInfo("disk_control_ready", PropertyInfo(Variant::BOOL, "has_control"),
+                          PropertyInfo(Variant::INT, "count"), PropertyInfo(Variant::INT, "current_index"),
+                          PropertyInfo(Variant::BOOL, "ejected")));
     ADD_SIGNAL(MethodInfo("nfc_scanning", PropertyInfo(Variant::BOOL, "scanning")));
     ADD_SIGNAL(MethodInfo("nfc_tag_written", PropertyInfo(Variant::STRING, "path")));
-    ADD_SIGNAL(MethodInfo("accessory_readers_changed",
-        PropertyInfo(Variant::ARRAY, "readers")));
-    ADD_SIGNAL(MethodInfo("accessory_media_done",
-        PropertyInfo(Variant::INT, "reader"),
-        PropertyInfo(Variant::BOOL, "inserted"),
-        PropertyInfo(Variant::BOOL, "ok")));
-    ADD_SIGNAL(MethodInfo("netplay_crc",
-        PropertyInfo(Variant::INT, "frame"),
-        PropertyInfo(Variant::INT, "crc")));
+    ADD_SIGNAL(MethodInfo("accessory_readers_changed", PropertyInfo(Variant::ARRAY, "readers")));
+    ADD_SIGNAL(MethodInfo("accessory_media_done", PropertyInfo(Variant::INT, "reader"),
+                          PropertyInfo(Variant::BOOL, "inserted"), PropertyInfo(Variant::BOOL, "ok")));
+    ADD_SIGNAL(MethodInfo("netplay_crc", PropertyInfo(Variant::INT, "frame"), PropertyInfo(Variant::INT, "crc")));
     ADD_SIGNAL(MethodInfo("netplay_error", PropertyInfo(Variant::STRING, "message")));
-    ADD_SIGNAL(MethodInfo("led_state",
-        PropertyInfo(Variant::INT, "led"), PropertyInfo(Variant::BOOL, "on")));
+    ADD_SIGNAL(MethodInfo("led_state", PropertyInfo(Variant::INT, "led"), PropertyInfo(Variant::BOOL, "on")));
     /// SAVE_RAM reached disk. Only fires when the dirty check found a change,
     /// so it is the real "the game saved" event, not a timer tick. `final` is
     /// the flush at core shutdown.
-    ADD_SIGNAL(MethodInfo("sram_flushed",
-        PropertyInfo(Variant::STRING, "path"),
-        PropertyInfo(Variant::INT,    "size"),
-        PropertyInfo(Variant::BOOL,   "final")));
+    ADD_SIGNAL(MethodInfo("sram_flushed", PropertyInfo(Variant::STRING, "path"), PropertyInfo(Variant::INT, "size"),
+                          PropertyInfo(Variant::BOOL, "final")));
 
     /// The run never started: the core would not load, the content was
     /// unreadable, or the core refused it. Fires instead of, never alongside,
@@ -1173,11 +1250,11 @@ void Libretro::_bind_methods()
 
     ADD_SIGNAL(MethodInfo("content_load_failed", PropertyInfo(Variant::STRING, "reason")));
 
-    ADD_SIGNAL(MethodInfo("options_ready", PropertyInfo(Variant::DICTIONARY, "categories"), PropertyInfo(Variant::DICTIONARY, "definitions"), PropertyInfo(Variant::DICTIONARY, "current_values")));
-    ADD_SIGNAL(MethodInfo("rumble_state_changed",
-        PropertyInfo(Variant::INT,   "port"),
-        PropertyInfo(Variant::FLOAT, "weak"),
-        PropertyInfo(Variant::FLOAT, "strong")));
+    ADD_SIGNAL(MethodInfo("options_ready", PropertyInfo(Variant::DICTIONARY, "categories"),
+                          PropertyInfo(Variant::DICTIONARY, "definitions"),
+                          PropertyInfo(Variant::DICTIONARY, "current_values")));
+    ADD_SIGNAL(MethodInfo("rumble_state_changed", PropertyInfo(Variant::INT, "port"),
+                          PropertyInfo(Variant::FLOAT, "weak"), PropertyInfo(Variant::FLOAT, "strong")));
 }
 
 bool Libretro::LinkConnect(Libretro* other, uint32_t port, uint32_t other_port)
@@ -1255,7 +1332,9 @@ godot::PackedByteArray Libretro::LinkCaptureBus()
     godot::PackedByteArray result;
     std::vector<uint8_t> blob;
     if (!m_wrapper || !LinkCoordinator::Get().SaveDomainOf(m_wrapper.get(), blob, 500))
+    {
         return result;
+    }
     result.resize(static_cast<int64_t>(blob.size()));
     std::copy(blob.begin(), blob.end(), result.ptrw());
     return result;
@@ -1264,7 +1343,9 @@ godot::PackedByteArray Libretro::LinkCaptureBus()
 bool Libretro::LinkRestoreBus(const godot::PackedByteArray& state)
 {
     if (!m_wrapper || state.size() == 0)
+    {
         return false;
+    }
     std::vector<uint8_t> blob(state.ptr(), state.ptr() + state.size());
     return LinkCoordinator::Get().LoadDomainOf(m_wrapper.get(), blob);
 }
@@ -1273,7 +1354,9 @@ void Libretro::ScheduleLinkOp(int64_t frame, int64_t op, const godot::Array& oth
                               const godot::PackedInt32Array& ports)
 {
     if (!m_wrapper)
+    {
         return;
+    }
     if (ports.size() != others.size() + 1)
     {
         LogError("ScheduleLinkOp: expected one port per machine.");
@@ -1285,7 +1368,9 @@ void Libretro::ScheduleLinkOp(int64_t frame, int64_t op, const godot::Array& oth
     {
         Libretro* other = godot::Object::cast_to<Libretro>(others[i]);
         if (!other || other == this || !other->m_wrapper)
+        {
             continue;
+        }
         group.emplace_back(other->m_wrapper.get(), static_cast<unsigned>(ports[i + 1]));
     }
     m_wrapper->ScheduleLinkOp(frame, static_cast<int32_t>(op), group);

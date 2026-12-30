@@ -9,9 +9,7 @@
 namespace Xenu
 {
 ThreadCommandInitAudio::ThreadCommandInitAudio(Wrapper* wrapper, float bufferCapacitySec, double sampleRate)
-: m_wrapper(wrapper)
-, m_bufferCapacitySec(bufferCapacitySec)
-, m_sampleRate(sampleRate)
+    : m_wrapper(wrapper), m_bufferCapacitySec(bufferCapacitySec), m_sampleRate(sampleRate)
 {
 }
 

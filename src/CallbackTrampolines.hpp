@@ -10,7 +10,7 @@ class Wrapper;
 
 class CallbackTrampolines
 {
-public:
+  public:
     explicit CallbackTrampolines(Wrapper* wrapper);
     ~CallbackTrampolines();
 
@@ -21,18 +21,18 @@ public:
 
     bool IsValid() const { return m_code_page != nullptr; }
 
-    retro_environment_t        GetEnvironmentCallback() const;
-    retro_video_refresh_t      GetVideoRefreshCallback() const;
-    retro_audio_sample_t       GetAudioSampleCallback() const;
+    retro_environment_t GetEnvironmentCallback() const;
+    retro_video_refresh_t GetVideoRefreshCallback() const;
+    retro_audio_sample_t GetAudioSampleCallback() const;
     retro_audio_sample_batch_t GetAudioSampleBatchCallback() const;
-    retro_input_poll_t         GetInputPollCallback() const;
-    retro_input_state_t        GetInputStateCallback() const;
-    retro_log_printf_t         GetLogCallback() const;
-    retro_open_mic_t           GetOpenMicCallback() const;
+    retro_input_poll_t GetInputPollCallback() const;
+    retro_input_state_t GetInputStateCallback() const;
+    retro_log_printf_t GetLogCallback() const;
+    retro_open_mic_t GetOpenMicCallback() const;
 
     static constexpr int TRAMPOLINE_COUNT = 8;
 
-private:
+  private:
     enum TrampolineIndex
     {
         IDX_ENVIRONMENT = 0,

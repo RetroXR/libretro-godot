@@ -27,13 +27,17 @@ Xenu::RetroAchievements* g_retro_achievements = nullptr;
 void initialize(ModuleInitializationLevel p_level)
 {
     if (p_level != ModuleInitializationLevel::MODULE_INITIALIZATION_LEVEL_SCENE)
+    {
         return;
+    }
 
 #if defined(__ANDROID__) && defined(__aarch64__)
     // Cores match signal fault addresses, which arrive without the heap tag,
     // against memory they malloc'd.
     if (mallopt != nullptr && android_get_device_api_level() >= 31)
+    {
         mallopt(M_BIONIC_SET_HEAP_TAGGING_LEVEL, M_HEAP_TAGGING_LEVEL_NONE);
+    }
 #endif
 
     ClassDB::register_class<Xenu::LibretroOptionCategory>();
@@ -52,7 +56,9 @@ void initialize(ModuleInitializationLevel p_level)
 void uninitialize(ModuleInitializationLevel p_level)
 {
     if (p_level != ModuleInitializationLevel::MODULE_INITIALIZATION_LEVEL_SCENE)
+    {
         return;
+    }
 
     if (g_retro_achievements)
     {
@@ -64,13 +70,16 @@ void uninitialize(ModuleInitializationLevel p_level)
 
 extern "C"
 {
-GDExtensionBool GDE_EXPORT libretro_godot_library_init(GDExtensionInterfaceGetProcAddress p_gde_get_proc_address, const GDExtensionClassLibraryPtr p_library, GDExtensionInitialization *r_initialization)
-{
-    godot::GDExtensionBinding::InitObject init_obj(p_gde_get_proc_address, p_library, r_initialization);
+    GDExtensionBool GDE_EXPORT libretro_godot_library_init(GDExtensionInterfaceGetProcAddress p_gde_get_proc_address,
+                                                           const GDExtensionClassLibraryPtr p_library,
+                                                           GDExtensionInitialization* r_initialization)
+    {
+        godot::GDExtensionBinding::InitObject init_obj(p_gde_get_proc_address, p_library, r_initialization);
 
-    init_obj.register_initializer(initialize);
-    init_obj.register_terminator(uninitialize);
-    init_obj.set_minimum_library_initialization_level(godot::ModuleInitializationLevel::MODULE_INITIALIZATION_LEVEL_SCENE);
-    return init_obj.init();
-}
+        init_obj.register_initializer(initialize);
+        init_obj.register_terminator(uninitialize);
+        init_obj.set_minimum_library_initialization_level(
+            godot::ModuleInitializationLevel::MODULE_INITIALIZATION_LEVEL_SCENE);
+        return init_obj.init();
+    }
 }

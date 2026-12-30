@@ -33,7 +33,7 @@ void SwitchThreadWrapper(Wrapper* wrapper);
 /// exist and the bus allows), and bus indexes in the order the room seated them.
 class LinkCoordinator
 {
-public:
+  public:
     static LinkCoordinator& Get();
 
     /// RETRO_ENVIRONMENT_GET_LINK_INTERFACE for `owner`.
@@ -94,7 +94,7 @@ public:
     bool LoadDomain(const void* key, const std::vector<uint8_t>& in);
 
     // The room's questions.
-    int      PeersFor(Wrapper* owner, unsigned port, unsigned* count);
+    int PeersFor(Wrapper* owner, unsigned port, unsigned* count);
     uint64_t Delivered(Wrapper* owner, unsigned port);
     uint64_t Sent(Wrapper* owner, unsigned port);
 
@@ -118,9 +118,9 @@ public:
         uint64_t advance_calls = 0;
         uint64_t advance_waits = 0;
         uint64_t wakes = 0;
-        uint64_t co_switches = 0;   ///< a co-scheduled console resumed on its leader's thread
-        uint64_t co_parks = 0;      ///< a co-scheduled advance handed the thread on
-        uint64_t groups = 0;        ///< co-scheduled groups formed
+        uint64_t co_switches = 0; ///< a co-scheduled console resumed on its leader's thread
+        uint64_t co_parks = 0;    ///< a co-scheduled advance handed the thread on
+        uint64_t groups = 0;      ///< co-scheduled groups formed
     };
     Counters CountersSnapshot() const;
     void ResetCounters();
@@ -128,14 +128,14 @@ public:
 
     // Core side, through the trampolines.
     retro_link_port_t* Attach(Wrapper* owner, unsigned port, const char* protocol_id, uint64_t clock_rate);
-    void        Detach(retro_link_port_t* handle);
-    int         Peers(retro_link_port_t* handle, unsigned* count);
-    bool        Send(retro_link_port_t* handle, uint64_t tick, unsigned to, const void* buf, size_t len);
-    bool        Recv(retro_link_port_t* handle, uint64_t* tick, unsigned* from, void* buf, size_t* len);
+    void Detach(retro_link_port_t* handle);
+    int Peers(retro_link_port_t* handle, unsigned* count);
+    bool Send(retro_link_port_t* handle, uint64_t tick, unsigned to, const void* buf, size_t len);
+    bool Recv(retro_link_port_t* handle, uint64_t* tick, unsigned* from, void* buf, size_t* len);
     const void* Peek(retro_link_port_t* handle, uint64_t* tick, unsigned* from, size_t* len);
-    uint64_t    Advance(retro_link_port_t* handle, uint64_t local_tick, uint64_t safe_tick,
-                        uint64_t request_tick, uint32_t* wake_flags);
-    void        AdvanceMulti(retro_link_wait* const* waits, unsigned count);
+    uint64_t Advance(retro_link_port_t* handle, uint64_t local_tick, uint64_t safe_tick, uint64_t request_tick,
+                     uint32_t* wake_flags);
+    void AdvanceMulti(retro_link_wait* const* waits, unsigned count);
 
     static constexpr unsigned DOMAIN_CONSOLES = 32;
     /// Each co-scheduled member's cothread stack (XENU_LINK_COSTACK_MB overrides).
@@ -147,7 +147,7 @@ public:
     /// Off with XENU_LINK_COSCHED=0, or here.
     void SetCoschedEnabled(bool on);
 
-private:
+  private:
     LinkCoordinator() = default;
 
     struct Domain;
@@ -155,37 +155,36 @@ private:
     struct Port;
     struct Group;
 
-    Domain&  DomainFor(const void* key);
+    Domain& DomainFor(const void* key);
     Console* FindConsole(Wrapper* owner);
     Console* ConsoleFor(Wrapper* owner);
-    Port*    FindPort(Wrapper* owner, unsigned port);
-    Port&    PortFor(Console& console, unsigned port);
-    Port*    Resolve(retro_link_port_t* handle);
-    void     Reconcile(Domain& d);
-    void     Wake(Domain& d, bool all);
-    void     SeatOrder(Port& p);
-    bool     AllAtEdge(const Domain& d) const;
-    bool     SaveLocked(Domain& d, std::vector<uint8_t>& out);
-    bool     LoadLocked(Domain& d, const std::vector<uint8_t>& in);
-    void     AdvanceLocked(std::unique_lock<std::mutex>& lock, Console& k, retro_link_wait* const* waits,
-                           unsigned count);
-    void     ForgetLocked(Console& k);
-    void     FrameStartImpl(Wrapper* owner, bool may_wait);
+    Port* FindPort(Wrapper* owner, unsigned port);
+    Port& PortFor(Console& console, unsigned port);
+    Port* Resolve(retro_link_port_t* handle);
+    void Reconcile(Domain& d);
+    void Wake(Domain& d, bool all);
+    void SeatOrder(Port& p);
+    bool AllAtEdge(const Domain& d) const;
+    bool SaveLocked(Domain& d, std::vector<uint8_t>& out);
+    bool LoadLocked(Domain& d, const std::vector<uint8_t>& in);
+    void AdvanceLocked(std::unique_lock<std::mutex>& lock, Console& k, retro_link_wait* const* waits, unsigned count);
+    void ForgetLocked(Console& k);
+    void FrameStartImpl(Wrapper* owner, bool may_wait);
 
     // Co-scheduling.
     Console* FindAnyConsole(Wrapper* owner);
     Console* DesiredLeader(Console& k);
-    bool     HeldAtPowerOn(Console& k);
-    bool     RunnableLocked(Group& g, Console& m, bool post);
+    bool HeldAtPowerOn(Console& k);
+    bool RunnableLocked(Group& g, Console& m, bool post);
     Console* PickLocked(Group& g, bool post);
     Console* AwaitedLocked(Group& g, Console& k);
-    bool     BlockedLocked(Console& k, retro_link_wait* const* waits, unsigned n);
-    void     ResumeLocked(std::unique_lock<std::mutex>& lock, Group& g, Console& m);
-    void     HandBackLocked(Group& g);
-    void     LeaveGroupLocked(Console& m);
-    bool     TryDissolveLocked(Group& g);
-    void     LeadFrame(std::unique_lock<std::mutex>& lock, Console& k, RunFn run, void* user);
-    void     CoFrame(Console& k);
+    bool BlockedLocked(Console& k, retro_link_wait* const* waits, unsigned n);
+    void ResumeLocked(std::unique_lock<std::mutex>& lock, Group& g, Console& m);
+    void HandBackLocked(Group& g);
+    void LeaveGroupLocked(Console& m);
+    bool TryDissolveLocked(Group& g);
+    void LeadFrame(std::unique_lock<std::mutex>& lock, Console& k, RunFn run, void* user);
+    void CoFrame(Console& k);
     static void CoEntry();
 
     mutable std::mutex m_mutex;
@@ -196,12 +195,12 @@ private:
     std::vector<std::unique_ptr<Group>> m_groups;
     bool m_cosched = true;
     bool m_power_on_barrier = true;
-    std::vector<std::pair<Port*, Port*>> m_links;   ///< the cables the room seated
+    std::vector<std::pair<Port*, Port*>> m_links; ///< the cables the room seated
     std::vector<std::pair<Wrapper*, std::shared_ptr<SinkClock>>> m_sink_clocks;
     uint64_t m_next_id = 1;
     uint64_t m_topology_epoch = 1;
-    std::atomic<uint64_t> m_epoch{0};   ///< moves on every Wake; a spinning advance watches it
-    uint64_t m_shape_epoch = 0;         ///< moves with the bus's shape: any Wake but a publish's or a send's
+    std::atomic<uint64_t> m_epoch{0}; ///< moves on every Wake; a spinning advance watches it
+    uint64_t m_shape_epoch = 0;       ///< moves with the bus's shape: any Wake but a publish's or a send's
     Counters m_counters;
 };
 }

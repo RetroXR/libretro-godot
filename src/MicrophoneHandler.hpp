@@ -23,12 +23,12 @@ class Wrapper;
 // callback trampoline; every other call is answered from the handle.
 class MicrophoneHandler
 {
-public:
-    static constexpr unsigned k_pool_size    = 32;
+  public:
+    static constexpr unsigned k_pool_size = 32;
     static constexpr unsigned k_max_per_core = 4;
     static constexpr unsigned k_default_rate = 48000;
-    static constexpr unsigned k_min_rate     = 1000;
-    static constexpr unsigned k_max_rate     = 384000;
+    static constexpr unsigned k_min_rate = 1000;
+    static constexpr unsigned k_max_rate = 384000;
 
     explicit MicrophoneHandler(Wrapper& wrapper);
     ~MicrophoneHandler();
@@ -59,7 +59,7 @@ public:
     /// further calls.
     void ReleaseAll();
 
-private:
+  private:
     retro_microphone_t* Open(unsigned rate);
     bool Silenced() const;
 

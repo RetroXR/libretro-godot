@@ -4,7 +4,7 @@ namespace Xenu
 {
 class ThreadCommand
 {
-public:
+  public:
     ThreadCommand() = default;
     virtual ~ThreadCommand() = default;
 

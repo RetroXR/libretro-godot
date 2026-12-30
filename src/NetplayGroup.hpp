@@ -70,7 +70,7 @@ struct NetplayRollbackGroup
     {
         int64_t frame = 0;
         bool cabled = false;
-        std::vector<uint8_t> state;   ///< the group's link domain, link_bus_save's blob
+        std::vector<uint8_t> state; ///< the group's link domain, link_bus_save's blob
     };
     std::deque<BusAt> bus;
     static constexpr size_t BUS_RING = 64;
@@ -111,20 +111,20 @@ struct NetplayRollbackGroup
     /// held, then all of them leave together. False if the group broke, or if
     /// `stop()` came true for this member while it waited (which breaks it:
     /// the others would otherwise wait for it for ever).
-    template <class Leader, class Stop>
-    bool Rendezvous(Leader&& leader, Stop&& stop)
+    template <class Leader, class Stop> bool Rendezvous(Leader&& leader, Stop&& stop)
     {
         return Rendezvous([] {}, std::forward<Leader>(leader), std::forward<Stop>(stop));
     }
 
     /// The same, with `arrive` run under the lock as this member arrives: how
     /// each member hands in its proposal before the last one reads them all.
-    template <class Arrive, class Leader, class Stop>
-    bool Rendezvous(Arrive&& arrive, Leader&& leader, Stop&& stop)
+    template <class Arrive, class Leader, class Stop> bool Rendezvous(Arrive&& arrive, Leader&& leader, Stop&& stop)
     {
         std::unique_lock<std::mutex> lock(mutex);
         if (broken)
+        {
             return false;
+        }
         arrive();
         const uint64_t gen = generation;
         if (++arrived == members.size())
@@ -153,13 +153,17 @@ struct NetplayRollbackGroup
     void CaptureLocked(int64_t frame)
     {
         while (!bus.empty() && bus.back().frame >= frame)
+        {
             bus.pop_back();
+        }
         BusAt at;
         at.frame = frame;
         at.cabled = LinkCoordinator::Get().SaveDomain(this, at.state);
         bus.push_back(std::move(at));
         while (bus.size() > BUS_RING)
+        {
             bus.pop_front();
+        }
     }
 
     /// Put the bus back to the start of `frame`. Caller holds the lock with
@@ -168,12 +172,18 @@ struct NetplayRollbackGroup
     {
         auto it = bus.begin();
         while (it != bus.end() && it->frame != frame)
+        {
             ++it;
+        }
         if (it == bus.end())
+        {
             return false;
+        }
         // No blob: no member had asked for the link then, so there is no bus.
         if (it->cabled && !LinkCoordinator::Get().LoadDomain(this, it->state))
+        {
             return false;
+        }
         bus.erase(std::next(it), bus.end());
         return true;
     }

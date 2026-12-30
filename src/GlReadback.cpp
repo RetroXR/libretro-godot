@@ -16,12 +16,12 @@
 #include <SDL3/SDL_opengl.h>
 #include <SDL3/SDL_video.h>
 #define XENU_GL_DESKTOP 1
-#define XENU_GLAPI APIENTRY
+#define XENU_GLAPI      APIENTRY
 #elif defined(__ANDROID__)
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 #define XENU_GL_ANDROID 1
-#define XENU_GLAPI GL_APIENTRY
+#define XENU_GLAPI      GL_APIENTRY
 #endif
 
 #include "Debug.hpp"
@@ -37,33 +37,33 @@ namespace
 // Spelled out rather than taken from a header: SDL_opengl.h is GL 1.1 plus
 // whatever glext it was built with, and these are the same numbers in GL 3 and
 // GLES 3 alike.
-constexpr unsigned kPixelPackBuffer        = 0x88EB;
+constexpr unsigned kPixelPackBuffer = 0x88EB;
 constexpr unsigned kPixelPackBufferBinding = 0x88ED;
-constexpr unsigned kStreamRead             = 0x88E1;
-constexpr unsigned kMapReadBit             = 0x0001;
+constexpr unsigned kStreamRead = 0x88E1;
+constexpr unsigned kMapReadBit = 0x0001;
 constexpr unsigned kSyncGpuCommandsComplete = 0x9117;
-constexpr unsigned kSyncFlushCommandsBit   = 0x0001;
-constexpr unsigned kTimeoutExpired         = 0x911B;
-constexpr unsigned kWaitFailed             = 0x911D;
-constexpr unsigned kReadFramebuffer        = 0x8CA8;
-constexpr unsigned kRgba                   = 0x1908;
-constexpr unsigned kUnsignedByte           = 0x1401;
-constexpr unsigned kDrawFramebuffer        = 0x8CA9;
+constexpr unsigned kSyncFlushCommandsBit = 0x0001;
+constexpr unsigned kTimeoutExpired = 0x911B;
+constexpr unsigned kWaitFailed = 0x911D;
+constexpr unsigned kReadFramebuffer = 0x8CA8;
+constexpr unsigned kRgba = 0x1908;
+constexpr unsigned kUnsignedByte = 0x1401;
+constexpr unsigned kDrawFramebuffer = 0x8CA9;
 constexpr unsigned kDrawFramebufferBinding = 0x8CA6;
 constexpr unsigned kReadFramebufferBinding = 0x8CAA;
-constexpr unsigned kTexture2D              = 0x0DE1;
-constexpr unsigned kTextureBinding2D       = 0x8069;
-constexpr unsigned kColorAttachment0       = 0x8CE0;
-constexpr unsigned kFramebufferComplete    = 0x8CD5;
-constexpr unsigned kColorBufferBit         = 0x00004000;
-constexpr unsigned kNearest                = 0x2600;
-constexpr unsigned kScissorTest            = 0x0C11;
-constexpr unsigned kRgba8                  = 0x8058;
+constexpr unsigned kTexture2D = 0x0DE1;
+constexpr unsigned kTextureBinding2D = 0x8069;
+constexpr unsigned kColorAttachment0 = 0x8CE0;
+constexpr unsigned kFramebufferComplete = 0x8CD5;
+constexpr unsigned kColorBufferBit = 0x00004000;
+constexpr unsigned kNearest = 0x2600;
+constexpr unsigned kScissorTest = 0x0C11;
+constexpr unsigned kRgba8 = 0x8058;
 // GL_EXT_memory_object / _fd
-constexpr unsigned kTextureTilingExt       = 0x9580;
-constexpr unsigned kDedicatedMemoryObject  = 0x9581;
-constexpr unsigned kOptimalTilingExt       = 0x9584;
-constexpr unsigned kHandleTypeOpaqueFd     = 0x9586;
+constexpr unsigned kTextureTilingExt = 0x9580;
+constexpr unsigned kDedicatedMemoryObject = 0x9581;
+constexpr unsigned kOptimalTilingExt = 0x9584;
+constexpr unsigned kHandleTypeOpaqueFd = 0x9586;
 
 // A frame was queued a whole retro_run ago, so it is normally long finished. A
 // wait this long means the GPU is wedged or the context lost; the frame is
@@ -74,54 +74,53 @@ constexpr uint64_t kWaitTimeoutNs = 100ull * 1000ull * 1000ull;
 // same width, so the table is declared without GL's typedefs.
 struct GlFunctions
 {
-    void (XENU_GLAPI* GenBuffers)(int, unsigned*) = nullptr;
-    void (XENU_GLAPI* DeleteBuffers)(int, const unsigned*) = nullptr;
-    void (XENU_GLAPI* BindBuffer)(unsigned, unsigned) = nullptr;
-    void (XENU_GLAPI* BufferData)(unsigned, std::ptrdiff_t, const void*, unsigned) = nullptr;
-    void* (XENU_GLAPI* MapBufferRange)(unsigned, std::ptrdiff_t, std::ptrdiff_t, unsigned) = nullptr;
-    unsigned char (XENU_GLAPI* UnmapBuffer)(unsigned) = nullptr;
-    void* (XENU_GLAPI* FenceSync)(unsigned, unsigned) = nullptr;
-    unsigned (XENU_GLAPI* ClientWaitSync)(void*, unsigned, uint64_t) = nullptr;
-    void (XENU_GLAPI* DeleteSync)(void*) = nullptr;
-    void (XENU_GLAPI* BindFramebuffer)(unsigned, unsigned) = nullptr;
-    void (XENU_GLAPI* ReadPixels)(int, int, int, int, unsigned, unsigned, void*) = nullptr;
-    void (XENU_GLAPI* GetIntegerv)(unsigned, int*) = nullptr;
-    void (XENU_GLAPI* Flush)() = nullptr;
+    void(XENU_GLAPI* GenBuffers)(int, unsigned*) = nullptr;
+    void(XENU_GLAPI* DeleteBuffers)(int, const unsigned*) = nullptr;
+    void(XENU_GLAPI* BindBuffer)(unsigned, unsigned) = nullptr;
+    void(XENU_GLAPI* BufferData)(unsigned, std::ptrdiff_t, const void*, unsigned) = nullptr;
+    void*(XENU_GLAPI* MapBufferRange)(unsigned, std::ptrdiff_t, std::ptrdiff_t, unsigned) = nullptr;
+    unsigned char(XENU_GLAPI* UnmapBuffer)(unsigned) = nullptr;
+    void*(XENU_GLAPI* FenceSync)(unsigned, unsigned) = nullptr;
+    unsigned(XENU_GLAPI* ClientWaitSync)(void*, unsigned, uint64_t) = nullptr;
+    void(XENU_GLAPI* DeleteSync)(void*) = nullptr;
+    void(XENU_GLAPI* BindFramebuffer)(unsigned, unsigned) = nullptr;
+    void(XENU_GLAPI* ReadPixels)(int, int, int, int, unsigned, unsigned, void*) = nullptr;
+    void(XENU_GLAPI* GetIntegerv)(unsigned, int*) = nullptr;
+    void(XENU_GLAPI* Flush)() = nullptr;
 
     // The shared-ring path: GL_EXT_memory_object(_fd) and the GLES 3 calls a blit
     // into an imported texture needs. Android only for now.
-    void (XENU_GLAPI* CreateMemoryObjects)(int, unsigned*) = nullptr;
-    void (XENU_GLAPI* DeleteMemoryObjects)(int, const unsigned*) = nullptr;
-    void (XENU_GLAPI* MemoryObjectParameteriv)(unsigned, unsigned, const int*) = nullptr;
-    void (XENU_GLAPI* ImportMemoryFd)(unsigned, uint64_t, unsigned, int) = nullptr;
-    void (XENU_GLAPI* TexStorageMem2D)(unsigned, int, unsigned, int, int, unsigned, uint64_t) = nullptr;
-    void (XENU_GLAPI* GenTextures)(int, unsigned*) = nullptr;
-    void (XENU_GLAPI* DeleteTextures)(int, const unsigned*) = nullptr;
-    void (XENU_GLAPI* BindTexture)(unsigned, unsigned) = nullptr;
-    void (XENU_GLAPI* TexParameteri)(unsigned, unsigned, int) = nullptr;
-    void (XENU_GLAPI* GenFramebuffers)(int, unsigned*) = nullptr;
-    void (XENU_GLAPI* DeleteFramebuffers)(int, const unsigned*) = nullptr;
-    void (XENU_GLAPI* FramebufferTexture2D)(unsigned, unsigned, unsigned, unsigned, int) = nullptr;
-    unsigned (XENU_GLAPI* CheckFramebufferStatus)(unsigned) = nullptr;
-    void (XENU_GLAPI* BlitFramebuffer)(int, int, int, int, int, int, int, int, unsigned, unsigned) = nullptr;
-    unsigned char (XENU_GLAPI* IsEnabled)(unsigned) = nullptr;
-    void (XENU_GLAPI* Enable)(unsigned) = nullptr;
-    void (XENU_GLAPI* Disable)(unsigned) = nullptr;
-    unsigned (XENU_GLAPI* GetError)() = nullptr;
+    void(XENU_GLAPI* CreateMemoryObjects)(int, unsigned*) = nullptr;
+    void(XENU_GLAPI* DeleteMemoryObjects)(int, const unsigned*) = nullptr;
+    void(XENU_GLAPI* MemoryObjectParameteriv)(unsigned, unsigned, const int*) = nullptr;
+    void(XENU_GLAPI* ImportMemoryFd)(unsigned, uint64_t, unsigned, int) = nullptr;
+    void(XENU_GLAPI* TexStorageMem2D)(unsigned, int, unsigned, int, int, unsigned, uint64_t) = nullptr;
+    void(XENU_GLAPI* GenTextures)(int, unsigned*) = nullptr;
+    void(XENU_GLAPI* DeleteTextures)(int, const unsigned*) = nullptr;
+    void(XENU_GLAPI* BindTexture)(unsigned, unsigned) = nullptr;
+    void(XENU_GLAPI* TexParameteri)(unsigned, unsigned, int) = nullptr;
+    void(XENU_GLAPI* GenFramebuffers)(int, unsigned*) = nullptr;
+    void(XENU_GLAPI* DeleteFramebuffers)(int, const unsigned*) = nullptr;
+    void(XENU_GLAPI* FramebufferTexture2D)(unsigned, unsigned, unsigned, unsigned, int) = nullptr;
+    unsigned(XENU_GLAPI* CheckFramebufferStatus)(unsigned) = nullptr;
+    void(XENU_GLAPI* BlitFramebuffer)(int, int, int, int, int, int, int, int, unsigned, unsigned) = nullptr;
+    unsigned char(XENU_GLAPI* IsEnabled)(unsigned) = nullptr;
+    void(XENU_GLAPI* Enable)(unsigned) = nullptr;
+    void(XENU_GLAPI* Disable)(unsigned) = nullptr;
+    unsigned(XENU_GLAPI* GetError)() = nullptr;
 
     bool SharedComplete() const
     {
         return CreateMemoryObjects && DeleteMemoryObjects && MemoryObjectParameteriv && ImportMemoryFd &&
-               TexStorageMem2D && GenTextures && DeleteTextures && BindTexture && TexParameteri &&
-               GenFramebuffers && DeleteFramebuffers && FramebufferTexture2D && CheckFramebufferStatus &&
-               BlitFramebuffer && IsEnabled && Enable && Disable && GetError && FenceSync && GetIntegerv;
+               TexStorageMem2D && GenTextures && DeleteTextures && BindTexture && TexParameteri && GenFramebuffers &&
+               DeleteFramebuffers && FramebufferTexture2D && CheckFramebufferStatus && BlitFramebuffer && IsEnabled &&
+               Enable && Disable && GetError && FenceSync && GetIntegerv;
     }
 
     bool AsyncComplete() const
     {
-        return GenBuffers && DeleteBuffers && BindBuffer && BufferData && MapBufferRange &&
-               UnmapBuffer && FenceSync && ClientWaitSync && DeleteSync && ReadPixels &&
-               GetIntegerv && Flush;
+        return GenBuffers && DeleteBuffers && BindBuffer && BufferData && MapBufferRange && UnmapBuffer && FenceSync &&
+               ClientWaitSync && DeleteSync && ReadPixels && GetIntegerv && Flush;
     }
 };
 
@@ -129,8 +128,7 @@ struct GlFunctions
 // an entry point is only promised for the context it was looked up under.
 thread_local GlFunctions g_gl;
 
-template <typename Fn, typename Src>
-void Assign(Fn& slot, Src source)
+template <typename Fn, typename Src> void Assign(Fn& slot, Src source)
 {
     slot = reinterpret_cast<Fn>(reinterpret_cast<void (*)()>(source));
 }
@@ -197,7 +195,9 @@ void BindReadFramebuffer()
     // See RefreshCallback. Without the entry point, read what is bound -- the
     // old behaviour, not a black screen.
     if (g_gl.BindFramebuffer)
+    {
         g_gl.BindFramebuffer(kReadFramebuffer, 0);
+    }
 }
 } // namespace
 
@@ -206,11 +206,17 @@ void GlReadback::Choose(bool gles2_context)
     LoadFunctions();
     std::string why;
     if (SyncReadbackForced())
+    {
         why = "XENU_SYNC_READBACK is set";
+    }
     else if (gles2_context)
+    {
         why = "a GLES2 context has no pixel buffer objects or sync objects";
+    }
     else if (!g_gl.AsyncComplete())
+    {
         why = "the context lacks buffer mapping or sync objects";
+    }
 
     if (why.empty())
     {
@@ -227,7 +233,9 @@ void GlReadback::Choose(bool gles2_context)
 bool GlReadback::ReadSync(uint32_t width, uint32_t height, PackedByteArray& out)
 {
     if (!g_gl.ReadPixels)
+    {
         return false;
+    }
     out.resize(static_cast<int64_t>(width) * height * 4);
     BindReadFramebuffer();
     g_gl.ReadPixels(0, 0, static_cast<int>(width), static_cast<int>(height), kRgba, kUnsignedByte, out.ptrw());
@@ -240,7 +248,9 @@ bool GlReadback::Issue(Slot& slot, uint32_t width, uint32_t height)
     g_gl.GetIntegerv(kPixelPackBufferBinding, &previous_pack);
 
     if (slot.pbo == 0)
+    {
         g_gl.GenBuffers(1, &slot.pbo);
+    }
     if (slot.pbo == 0)
     {
         LogWarning("[GLReadback] glGenBuffers gave no buffer; falling back to synchronous reads");
@@ -275,8 +285,8 @@ bool GlReadback::Issue(Slot& slot, uint32_t width, uint32_t height)
     return true;
 }
 
-bool GlReadback::Collect(Slot& slot, PackedByteArray& out, uint32_t& out_w, uint32_t& out_h,
-                         VideoTransferStats* stats, SharedFrameRing* ring, int& out_slot)
+bool GlReadback::Collect(Slot& slot, PackedByteArray& out, uint32_t& out_w, uint32_t& out_h, VideoTransferStats* stats,
+                         SharedFrameRing* ring, int& out_slot)
 {
     slot.pending = false;
     const int ring_slot = slot.ring_slot;
@@ -292,11 +302,15 @@ bool GlReadback::Collect(Slot& slot, PackedByteArray& out, uint32_t& out_w, uint
         // Rate-limited: a wedged GPU would otherwise log every frame.
         ++m_timeouts;
         if (m_timeouts <= 3 || (m_timeouts % 600) == 0)
+        {
             LogWarning(std::string("[GLReadback] frame dropped: fence ") +
-                       (waited == kTimeoutExpired ? "not signalled within 100 ms" : "wait failed") +
-                       " (" + std::to_string(m_timeouts) + " so far)");
+                       (waited == kTimeoutExpired ? "not signalled within 100 ms" : "wait failed") + " (" +
+                       std::to_string(m_timeouts) + " so far)");
+        }
         if (ring_slot >= 0 && ring)
+        {
             ring->Abandon(ring_slot);
+        }
         return false;
     }
 
@@ -329,7 +343,9 @@ bool GlReadback::Collect(Slot& slot, PackedByteArray& out, uint32_t& out_w, uint
     {
         ++m_timeouts;
         if (m_timeouts <= 3)
+        {
             LogWarning("[GLReadback] glMapBufferRange failed; frame dropped");
+        }
     }
     g_gl.BindBuffer(kPixelPackBuffer, static_cast<unsigned>(previous_pack));
     return ok;
@@ -338,7 +354,9 @@ bool GlReadback::Collect(Slot& slot, PackedByteArray& out, uint32_t& out_w, uint
 void GlReadback::DropFence(Slot& slot)
 {
     if (slot.fence && g_gl.DeleteSync)
+    {
         g_gl.DeleteSync(slot.fence);
+    }
     slot.fence = nullptr;
 }
 
@@ -346,24 +364,31 @@ void GlReadback::DropIssue(Slot& slot, SharedFrameRing* ring)
 {
     DropFence(slot);
     if (slot.ring_slot >= 0 && ring)
+    {
         ring->Abandon(slot.ring_slot);
+    }
     slot.ring_slot = -1;
     slot.pending = false;
 }
 
 bool GlReadback::ImportRing(SharedFrameRing::Offer& offer)
 {
-    auto close_all = [&offer]() {
+    auto close_all = [&offer]()
+    {
         for (auto& e : offer.slots)
         {
             if (e.fd >= 0)
+            {
                 xenu_close_fd(e.fd);
+            }
             e.fd = -1;
         }
     };
 #if defined(XENU_GL_ANDROID)
     if (m_mode == Mode::Untried)
+    {
         LoadFunctions();
+    }
     if (!g_gl.SharedComplete())
     {
         Log("[GLReadback] no GL_EXT_memory_object_fd in this context: frames go through host memory");
@@ -373,14 +398,16 @@ bool GlReadback::ImportRing(SharedFrameRing::Offer& offer)
     int prev_tex = 0, prev_draw = 0;
     g_gl.GetIntegerv(kTextureBinding2D, &prev_tex);
     g_gl.GetIntegerv(kDrawFramebufferBinding, &prev_draw);
-    while (g_gl.GetError() != 0) {}
+    while (g_gl.GetError() != 0)
+    {
+    }
 
     bool ok = true;
     for (int i = 0; i < SharedFrameRing::kSlots && ok; ++i)
     {
         RingTarget& t = m_ring[i];
         g_gl.CreateMemoryObjects(1, &t.memory);
-        const int dedicated = 1;  // Build allocates each slot dedicated
+        const int dedicated = 1; // Build allocates each slot dedicated
         g_gl.MemoryObjectParameteriv(t.memory, kDedicatedMemoryObject, &dedicated);
         g_gl.ImportMemoryFd(t.memory, offer.slots[i].alloc_size, kHandleTypeOpaqueFd, offer.slots[i].fd);
         if (g_gl.GetError() != 0)
@@ -389,13 +416,13 @@ bool GlReadback::ImportRing(SharedFrameRing::Offer& offer)
             ok = false;
             break;
         }
-        offer.slots[i].fd = -1;  // GL owns it now
+        offer.slots[i].fd = -1; // GL owns it now
 
         g_gl.GenTextures(1, &t.texture);
         g_gl.BindTexture(kTexture2D, t.texture);
         g_gl.TexParameteri(kTexture2D, kTextureTilingExt, static_cast<int>(kOptimalTilingExt));
-        g_gl.TexStorageMem2D(kTexture2D, 1, kRgba8, static_cast<int>(offer.width),
-                             static_cast<int>(offer.height), t.memory, 0);
+        g_gl.TexStorageMem2D(kTexture2D, 1, kRgba8, static_cast<int>(offer.width), static_cast<int>(offer.height),
+                             t.memory, 0);
         g_gl.GenFramebuffers(1, &t.framebuffer);
         g_gl.BindFramebuffer(kDrawFramebuffer, t.framebuffer);
         g_gl.FramebufferTexture2D(kDrawFramebuffer, kColorAttachment0, kTexture2D, t.texture, 0);
@@ -403,8 +430,8 @@ bool GlReadback::ImportRing(SharedFrameRing::Offer& offer)
         const unsigned err = g_gl.GetError();
         if (status != kFramebufferComplete || err != 0)
         {
-            LogWarning("[GLReadback] ring slot " + std::to_string(i) + " is no framebuffer (status 0x"
-                       + std::to_string(status) + ", error " + std::to_string(err) + ")");
+            LogWarning("[GLReadback] ring slot " + std::to_string(i) + " is no framebuffer (status 0x" +
+                       std::to_string(status) + ", error " + std::to_string(err) + ")");
             ok = false;
         }
     }
@@ -419,7 +446,8 @@ bool GlReadback::ImportRing(SharedFrameRing::Offer& offer)
     m_ring_generation = offer.generation;
     m_ring_width = offer.width;
     m_ring_height = offer.height;
-    Log("[GLReadback] shared ring " + std::to_string(offer.generation) + " imported: frames are blitted "
+    Log("[GLReadback] shared ring " + std::to_string(offer.generation) +
+        " imported: frames are blitted "
         "into Godot's textures, no host copy");
     return true;
 #else
@@ -436,22 +464,32 @@ void GlReadback::ReleaseRing(SharedFrameRing* ring)
         if (slot.ring_slot >= 0)
         {
             if (slot.fence && g_gl.ClientWaitSync)
+            {
                 g_gl.ClientWaitSync(slot.fence, kSyncFlushCommandsBit, kWaitTimeoutNs);
+            }
             DropIssue(slot, ring);
         }
     }
     for (RingTarget& t : m_ring)
     {
         if (t.framebuffer && g_gl.DeleteFramebuffers)
+        {
             g_gl.DeleteFramebuffers(1, &t.framebuffer);
+        }
         if (t.texture && g_gl.DeleteTextures)
+        {
             g_gl.DeleteTextures(1, &t.texture);
+        }
         if (t.memory && g_gl.DeleteMemoryObjects)
+        {
             g_gl.DeleteMemoryObjects(1, &t.memory);
+        }
         t = RingTarget{};
     }
     if (m_ring_generation)
+    {
         Log("[GLReadback] shared ring " + std::to_string(m_ring_generation) + " released");
+    }
     m_ring_generation = 0;
     m_ring_width = m_ring_height = 0;
 }
@@ -461,14 +499,18 @@ bool GlReadback::IssueShared(Slot& slot, SharedFrameRing& ring, uint32_t width, 
     failed = false;
     const int target = ring.AcquireFree();
     if (target < 0)
-        return false;  // every slot still in use: this frame is not published
+    {
+        return false; // every slot still in use: this frame is not published
+    }
 
     int prev_read = 0, prev_draw = 0;
     g_gl.GetIntegerv(kReadFramebufferBinding, &prev_read);
     g_gl.GetIntegerv(kDrawFramebufferBinding, &prev_draw);
     const bool scissor = g_gl.IsEnabled(kScissorTest) != 0;
     if (scissor)
-        g_gl.Disable(kScissorTest);  // a blit honours the scissor box
+    {
+        g_gl.Disable(kScissorTest); // a blit honours the scissor box
+    }
 
     BindReadFramebuffer();
     g_gl.BindFramebuffer(kDrawFramebuffer, m_ring[target].framebuffer);
@@ -479,7 +521,9 @@ bool GlReadback::IssueShared(Slot& slot, SharedFrameRing& ring, uint32_t width, 
     g_gl.Flush();
 
     if (scissor)
+    {
         g_gl.Enable(kScissorTest);
+    }
     g_gl.BindFramebuffer(kReadFramebuffer, static_cast<unsigned>(prev_read));
     g_gl.BindFramebuffer(kDrawFramebuffer, static_cast<unsigned>(prev_draw));
 
@@ -497,14 +541,15 @@ bool GlReadback::IssueShared(Slot& slot, SharedFrameRing& ring, uint32_t width, 
     return true;
 }
 
-bool GlReadback::Read(uint32_t width, uint32_t height, bool gles2_context, PackedByteArray& out,
-                      uint32_t& out_w, uint32_t& out_h, VideoTransferStats* stats,
-                      SharedFrameRing* ring, int& out_slot)
+bool GlReadback::Read(uint32_t width, uint32_t height, bool gles2_context, PackedByteArray& out, uint32_t& out_w,
+                      uint32_t& out_h, VideoTransferStats* stats, SharedFrameRing* ring, int& out_slot)
 {
     VideoTransferTimer total_timer(stats, VideoTransferStats::READBACK_TOTAL);
     out_slot = -1;
     if (m_mode == Mode::Untried)
+    {
         Choose(gles2_context);
+    }
 
     if (m_mode == Mode::Async)
     {
@@ -512,7 +557,9 @@ bool GlReadback::Read(uint32_t width, uint32_t height, bool gles2_context, Packe
         Slot& previous = m_slots[m_next ^ 1];
         // Never pending here: the slot was collected or dropped a refresh ago.
         if (current.pending)
+        {
             DropIssue(current, ring);
+        }
 
         const bool shared = ring && m_ring_generation != 0 && m_ring_generation == ring->Generation() &&
                             width == m_ring_width && height == m_ring_height;
@@ -522,7 +569,9 @@ bool GlReadback::Read(uint32_t width, uint32_t height, bool gles2_context, Packe
             bool failed = false;
             issued = IssueShared(current, *ring, width, height, failed);
             if (failed)
-                ReleaseRing(ring);  // back to host copies; logged
+            {
+                ReleaseRing(ring); // back to host copies; logged
+            }
         }
         else
         {
@@ -553,36 +602,52 @@ bool GlReadback::TakePending(PackedByteArray& out, uint32_t& out_w, uint32_t& ou
 {
     out_slot = -1;
     if (m_mode != Mode::Async)
+    {
         return false;
+    }
     for (Slot& slot : m_slots)
+    {
         if (slot.pending)
+        {
             return Collect(slot, out, out_w, out_h, stats, ring, out_slot);
+        }
+    }
     return false;
 }
 
 void GlReadback::Discard(SharedFrameRing* ring)
 {
     for (Slot& slot : m_slots)
+    {
         if (slot.pending)
+        {
             DropIssue(slot, ring);
+        }
+    }
 }
 
 void GlReadback::Release(bool context_current)
 {
     if (context_current)
+    {
         ReleaseRing(nullptr);
+    }
     for (Slot& slot : m_slots)
     {
         if (context_current)
         {
             DropFence(slot);
             if (slot.pbo && g_gl.DeleteBuffers)
+            {
                 g_gl.DeleteBuffers(1, &slot.pbo);
+            }
         }
         slot = Slot{};
     }
     for (RingTarget& t : m_ring)
+    {
         t = RingTarget{};
+    }
     m_ring_generation = 0;
     m_next = 0;
     // A new context is asked afresh. (Read's own fallback sets Sync after this.)
@@ -592,10 +657,21 @@ void GlReadback::Release(bool context_current)
 #else // no GL on this platform (macOS: GL cores are not offered)
 
 bool GlReadback::Read(uint32_t, uint32_t, bool, PackedByteArray&, uint32_t&, uint32_t&, VideoTransferStats*,
-                      SharedFrameRing*, int& out_slot) { out_slot = -1; return false; }
+                      SharedFrameRing*, int& out_slot)
+{
+    out_slot = -1;
+    return false;
+}
 bool GlReadback::TakePending(PackedByteArray&, uint32_t&, uint32_t&, VideoTransferStats*, SharedFrameRing*,
-                             int& out_slot) { out_slot = -1; return false; }
-bool GlReadback::ImportRing(SharedFrameRing::Offer&) { return false; }
+                             int& out_slot)
+{
+    out_slot = -1;
+    return false;
+}
+bool GlReadback::ImportRing(SharedFrameRing::Offer&)
+{
+    return false;
+}
 void GlReadback::ReleaseRing(SharedFrameRing*) {}
 void GlReadback::Discard(SharedFrameRing*) {}
 void GlReadback::Release(bool) {}
