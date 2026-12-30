@@ -1,0 +1,2 @@
+# Reformats, kept out of git blame: git config blame.ignoreRevsFile .git-blame-ignore-revs
+b2c1f1b90c219c26440039f94da75c73acb1cf6e  # clang-format over all of our C++
