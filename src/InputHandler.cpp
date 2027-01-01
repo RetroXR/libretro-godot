@@ -464,7 +464,7 @@ void InputHandler::CallKeyboardEventCallback(bool down, uint32_t keycode, uint32
     }
     if (callback)
     {
-        callback(down, keycode, character, keyModifiers);
+        GuardCore("keyboard event", [&] { callback(down, keycode, character, keyModifiers); });
     }
 }
 

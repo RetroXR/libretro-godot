@@ -83,7 +83,7 @@ void CameraHandler::NotifyInitialized()
     m_announced = true;
     if (m_initialized)
     {
-        m_initialized();
+        GuardCore("camera initialized", m_initialized);
     }
 }
 
@@ -91,7 +91,7 @@ void CameraHandler::NotifyDeinitialized()
 {
     if (m_announced && m_deinitialized)
     {
-        m_deinitialized();
+        GuardCore("camera deinitialized", m_deinitialized);
     }
     m_announced = false;
 }

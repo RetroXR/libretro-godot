@@ -8,6 +8,7 @@ env = env.Clone()
 # links with none at all and a crash in this library resolves to nothing. Turn it
 # on for every non-release target; an explicit debug_symbols=no still wins. Has to
 # happen before godot-cpp's SConstruct, which is where the option is read.
+import os
 from SCons.Script import ARGUMENTS
 if ARGUMENTS.get("platform") == "macos":
     # Keep the supported baseline reproducible. Leaving this unset makes
@@ -188,6 +189,14 @@ if (is_macos or is_linux) and env["arch"] == "arm64":
 env.Append(CPPPATH=["external/vulkan-headers/include/"])
 
 sources = Glob("src/*.cpp")
+# The one file that catches what a core throws (src/CoreGuard.hpp): godot-cpp switches exceptions off for all of them.
+guard_env = env.Clone()
+guard_env["CXXFLAGS"] = [f for f in guard_env["CXXFLAGS"] if str(f) != "-fno-exceptions"]
+guard_env["CPPDEFINES"] = [d for d in guard_env["CPPDEFINES"]
+                           if not (isinstance(d, (tuple, list)) and d[0] == "_HAS_EXCEPTIONS")]
+guard_env.Append(CXXFLAGS=["/EHsc" if env.get("is_msvc", False) else "-fexceptions"])
+sources = [s for s in sources if os.path.basename(str(s)) != "CoreGuard.cpp"]
+sources.append(guard_env.SharedObject("src/CoreGuard.cpp"))
 # The link bus (RetroArch libretro-common link/link_bus.c, vendored).
 sources.append("src/link/link_bus.c")
 # Cothreads for co-scheduled linked consoles (src/CoThread.cpp): Windows fibers

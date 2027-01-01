@@ -1174,6 +1174,11 @@ class Wrapper
     /// Emu thread: tell the node the run could not start. Safe when the node has
     /// already gone -- LiveLibretroNode answers null and this does nothing.
     void NotifyContentLoadFailed(const char* reason) const;
+    /// Emulation thread, where the core would be called next. Says the core failed and stops this machine the way
+    /// RETRO_ENVIRONMENT_SHUTDOWN does; the teardown then calls nothing in the core and frees nothing it holds.
+    void ReportCoreFailure();
+    /// Main thread, in FinishTeardown: what a failed core may still be using, kept for as long as the app runs.
+    void KeepFailedRun();
 
     /// Which no-content convention retro_load_game is called with. libretro's is
     /// a null pointer, and that is what RetroArch passes, but it is not safe
@@ -1238,4 +1243,16 @@ struct SavestateContextScope
     int m_previous;
 };
 
+/// Calls a function the core handed over (context_reset, a disk control, a keyboard event) as its entry points are
+/// called: what it throws fails this thread's machine, and a machine that has failed is not called.
+template <typename F> auto GuardCore(const char* where, F&& call) -> decltype(call())
+{
+    Wrapper* wrapper = Wrapper::GetCurrentThreadWrapper();
+    if (wrapper && wrapper->m_core)
+    {
+        return wrapper->m_core->Fault().Run(where, call);
+    }
+    CoreFault nobody;
+    return nobody.Run(where, call);
+}
 }

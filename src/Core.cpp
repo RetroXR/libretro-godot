@@ -224,7 +224,7 @@ bool Core::Load(CallbackTrampolines* trampolines)
     retro_set_input_poll(trampolines->GetInputPollCallback());
     retro_set_input_state(trampolines->GetInputStateCallback());
 
-    return true;
+    return !HasFailed();
 }
 
 // Cores whose static destructors crash when the library is closed, so they stay
@@ -246,12 +246,18 @@ static bool KeepsLibraryLoaded(const std::string& name)
 
 void Core::Unload()
 {
-    const bool keep_loaded = KeepsLibraryLoaded(m_name);
+    // One that failed holds its whole machine still, threads and all: its code has to stay under it.
+    const bool keep_loaded = HasFailed() || KeepsLibraryLoaded(m_name);
     if (m_handle)
     {
         if (keep_loaded)
         {
-            Log("Core left loaded (its destructors crash on unload): " + m_name);
+            Log(std::string("Core left loaded (") + (HasFailed() ? "it failed" : "its destructors crash on unload") +
+                "): " + m_name);
+            if (HasFailed() && !DynLib_Abandon(m_handle))
+            {
+                LogWarning("Its destructors will run as the app closes, which may end in a crash");
+            }
         }
         else
         {

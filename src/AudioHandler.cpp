@@ -1605,7 +1605,7 @@ void AudioHandler::CallAudioBufferStatusCallback()
     if (m_audio_buffer_status_callback)
     {
         const uint32_t occupancy = m_audio_buffer_occupancy.load(std::memory_order_relaxed);
-        m_audio_buffer_status_callback(true, occupancy, occupancy <= 10);
+        GuardCore("audio buffer status", [&] { m_audio_buffer_status_callback(true, occupancy, occupancy <= 10); });
     }
 }
 }

@@ -444,6 +444,12 @@ bool Wrapper::SaveRollbackState(int64_t frame)
 
 void Wrapper::FailNetplayRollback(const std::string& reason)
 {
+    // The failed core is the reason, and the one to tell of.
+    if (m_core && m_core->HasFailed())
+    {
+        ReportCoreFailure();
+        return;
+    }
     LogError("Rollback cannot recover safely: " + reason);
     if (Libretro* node = LiveLibretroNode())
     {

@@ -62,6 +62,9 @@ TESTS = {
     "utf8_path_test.cpp": [],
     # Header-only: R.O.B.'s per-frame brightness, read on the emulation thread.
     "frame_luma_test.cpp": [],
+    # What a core throws, caught. The compiler's own exceptions only; a core of another
+    # C++ runtime is throwing_core.cpp, which a probe of the game runs.
+    "core_guard_test.cpp": ["CoreGuard.cpp", "CoThread.cpp"],
 }
 
 INCLUDES = [
@@ -110,7 +113,9 @@ def build_posix(test_src, extra, out_exe, workdir):
     cxx = os.environ.get("CXX") or shutil.which("g++") or shutil.which("clang++")
     if not cxx:
         raise SystemExit("no C++ compiler found; set CXX")
-    cmd = [cxx, "-std=c++17", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-pthread", "-DLIBCO_MP"]
+    # -Wno-register: libco.c is C, and the C++ compiler is given it as C++.
+    cmd = [cxx, "-std=c++17", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-register",
+           "-pthread", "-DLIBCO_MP"]
     for i in INCLUDES:
         cmd += ["-I", i]
     cmd += [test_src] + extra + ["-o", out_exe]

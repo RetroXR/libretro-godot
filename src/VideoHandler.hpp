@@ -45,7 +45,9 @@ class VideoHandler
     static retro_proc_address_t HwRenderGetProcAddress(const char* sym);
 
     void Init();
-    void DeInit();
+    /// `keep_hw_context`: for a core that failed, which still holds objects in the context and may have a thread
+    /// drawing with it.
+    void DeInit(bool keep_hw_context = false);
 
     bool InitHwRenderContext(int32_t width, int32_t height);
     /// Replace an active hardware context for SET_SYSTEM_AV_INFO. The caller

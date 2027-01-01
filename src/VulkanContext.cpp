@@ -1,6 +1,7 @@
 #include "VulkanContext.hpp"
 #include "VideoTransferStats.hpp"
 #include "Debug.hpp"
+#include "Wrapper.hpp"
 #include "ReadbackMode.hpp"
 #if defined(_WIN32)
 #include <io.h>
@@ -571,10 +572,13 @@ bool VulkanContext::Init(retro_hw_render_context_negotiation_interface_vulkan* n
     // If the core supplies v2 negotiation with create_instance, let it drive instance creation.
     if (neg && neg->interface_version >= 2 && neg->create_instance)
     {
-        const VkApplicationInfo* app_info = (neg->get_application_info) ? neg->get_application_info() : nullptr;
+        const VkApplicationInfo* app_info =
+            (neg->get_application_info) ? GuardCore("get_application_info", neg->get_application_info) : nullptr;
 
         m_negotiation_engaged = true;
-        m_instance = neg->create_instance(LoaderGetInstanceProcAddr(), app_info, s_CreateInstanceWrapper, this);
+        m_instance = GuardCore(
+            "create_instance",
+            [&] { return neg->create_instance(LoaderGetInstanceProcAddr(), app_info, s_CreateInstanceWrapper, this); });
 
         if (!m_instance)
         {
@@ -589,7 +593,7 @@ bool VulkanContext::Init(retro_hw_render_context_negotiation_interface_vulkan* n
 
         if (neg && neg->get_application_info)
         {
-            app_info_ptr = neg->get_application_info();
+            app_info_ptr = GuardCore("get_application_info", neg->get_application_info);
         }
 
         // Cores may advertise a low apiVersion (e.g. 1.0) but internally
@@ -982,8 +986,13 @@ bool VulkanContext::Init(retro_hw_render_context_negotiation_interface_vulkan* n
         if (neg->interface_version >= 2 && neg->create_device2)
         {
             m_negotiation_engaged = true;
-            device_from_negotiation = neg->create_device2(&vk_ctx, m_instance, m_gpu, m_surface,
-                                                          LoaderGetInstanceProcAddr(), s_CreateDeviceWrapper, this);
+            device_from_negotiation =
+                GuardCore("create_device2",
+                          [&]
+                          {
+                              return neg->create_device2(&vk_ctx, m_instance, m_gpu, m_surface,
+                                                         LoaderGetInstanceProcAddr(), s_CreateDeviceWrapper, this);
+                          });
 
             if (!device_from_negotiation)
             {
@@ -1026,9 +1035,14 @@ bool VulkanContext::Init(retro_hw_render_context_negotiation_interface_vulkan* n
             const VkPhysicalDeviceFeatures required_features{};
 
             m_negotiation_engaged = true;
-            device_from_negotiation = neg->create_device(
-                &vk_ctx, m_instance, m_gpu, m_surface, LoaderGetInstanceProcAddr(), device_extensions.data(),
-                static_cast<unsigned>(device_extensions.size()), nullptr, 0, &required_features);
+            device_from_negotiation = GuardCore(
+                "create_device",
+                [&]
+                {
+                    return neg->create_device(&vk_ctx, m_instance, m_gpu, m_surface, LoaderGetInstanceProcAddr(),
+                                              device_extensions.data(), static_cast<unsigned>(device_extensions.size()),
+                                              nullptr, 0, &required_features);
+                });
 
             // A core is entitled to refuse an extension it was not expecting, and a
             // diagnostic must never be why the picture does not come up.
@@ -1038,9 +1052,15 @@ bool VulkanContext::Init(retro_hw_render_context_negotiation_interface_vulkan* n
                            "retrying without it.");
                 device_extensions.pop_back();
                 vk_ctx = {};
-                device_from_negotiation = neg->create_device(
-                    &vk_ctx, m_instance, m_gpu, m_surface, LoaderGetInstanceProcAddr(), device_extensions.data(),
-                    static_cast<unsigned>(device_extensions.size()), nullptr, 0, &required_features);
+                device_from_negotiation =
+                    GuardCore("create_device",
+                              [&]
+                              {
+                                  return neg->create_device(&vk_ctx, m_instance, m_gpu, m_surface,
+                                                            LoaderGetInstanceProcAddr(), device_extensions.data(),
+                                                            static_cast<unsigned>(device_extensions.size()), nullptr, 0,
+                                                            &required_features);
+                              });
             }
 
             if (!device_from_negotiation)
@@ -1268,7 +1288,7 @@ void VulkanContext::Destroy()
     // have.
     if (m_negotiation_engaged && m_negotiation && m_negotiation->destroy_device)
     {
-        m_negotiation->destroy_device();
+        GuardCore("destroy_device", m_negotiation->destroy_device);
     }
     m_negotiation_engaged = false;
 

@@ -31,6 +31,12 @@
 #include "ThreadCommandUpdateTexture.hpp"
 #include "ThreadCommandEmitSignal.hpp"
 
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+
 using namespace godot;
 
 namespace Xenu
@@ -289,10 +295,75 @@ Libretro* Wrapper::LiveLibretroNode() const
 
 void Wrapper::NotifyContentLoadFailed(const char* reason) const
 {
+    // A core that threw during its load comes back as one that refused the game: say what it threw instead.
+    std::string why = reason;
+    if (m_core && m_core->HasFailed())
+    {
+        why = "The core stopped with an error:\n" + m_core->Fault().Why();
+    }
     if (Libretro* node = LiveLibretroNode())
     {
-        node->NotifyContentLoadFailed(godot::String(reason));
+        node->NotifyContentLoadFailed(godot::String::utf8(why.c_str()));
     }
+}
+
+void Wrapper::ReportCoreFailure()
+{
+    LogError("Core failed: " + m_core->GetName() + " (" + m_core->GetLibraryName() + " " + m_core->GetLibraryVersion() +
+             ") at frame " + std::to_string(m_frame_counter.load(std::memory_order_relaxed)) + " of " + m_game_path +
+             ": " + m_core->Fault().Describe() +
+             ". Only this machine stops. Battery saves stay as they were last written, up to ten seconds ago.");
+    if (Libretro* node = LiveLibretroNode())
+    {
+        node->NotifyCoreFailed(godot::String::utf8(m_core->Fault().Why().c_str()));
+    }
+    StopEmulationThread(false);
+}
+
+/// Godot unloads this library as it quits. A thread of a failed core still calls into it, and would be left calling
+/// into nothing.
+static bool KeepThisLibraryLoaded()
+{
+#ifdef _WIN32
+    HMODULE self = nullptr;
+    return GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                              reinterpret_cast<LPCWSTR>(&KeepThisLibraryLoaded), &self) != 0;
+#else
+    Dl_info self{};
+    return dladdr(reinterpret_cast<void*>(&KeepThisLibraryLoaded), &self) != 0 &&
+           dlopen(self.dli_fname, RTLD_NOW | RTLD_NODELETE) != nullptr;
+#endif
+}
+
+void Wrapper::KeepFailedRun()
+{
+    if (!KeepThisLibraryLoaded())
+    {
+        LogWarning("Could not keep this library loaded: closing the app may end in a crash");
+    }
+    struct FailedRun
+    {
+        std::unique_ptr<Core> core;
+        std::unique_ptr<CallbackTrampolines> trampolines;
+        std::unique_ptr<EnvironmentHandler> environment;
+        std::unique_ptr<OptionsHandler> options;
+        std::unique_ptr<VideoHandler> video;
+        std::vector<uint8_t> game;
+        std::vector<std::vector<unsigned char>> subsystem_files;
+    };
+    static std::atomic<int> s_kept{0};
+    m_trampolines->Disarm(); // again for one that failed in its own unload
+    // Never deleted, and no destructor of ours may run over it at exit either.
+    FailedRun* run = new FailedRun;
+    run->core = std::move(m_core);
+    run->trampolines = std::move(m_trampolines);
+    run->environment = std::move(m_environment_handler);
+    run->options = std::move(m_options_handler);
+    run->video = std::move(m_video_handler);
+    run->game.swap(m_game_buffer);
+    run->subsystem_files.swap(m_subsystem_buffers);
+    LogWarning("The failed core and what it holds stay in memory until the app closes (" +
+               std::to_string(s_kept.fetch_add(1) + 1) + " so far)");
 }
 
 namespace

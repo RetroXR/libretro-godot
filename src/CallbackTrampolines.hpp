@@ -1,6 +1,7 @@
 #pragma once
 
 #include <libretro.h>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -20,6 +21,10 @@ class CallbackTrampolines
     CallbackTrampolines& operator=(CallbackTrampolines&&) = delete;
 
     bool IsValid() const { return m_code_page != nullptr; }
+
+    /// From here on a callback finds no machine and does nothing. For a core that failed and is never unloaded: a
+    /// thread it left running must not hand its frames to the game played here next.
+    void Disarm();
 
     retro_environment_t GetEnvironmentCallback() const;
     retro_video_refresh_t GetVideoRefreshCallback() const;
@@ -49,14 +54,18 @@ class CallbackTrampolines
     size_t m_code_size = 0;
     void* m_entry_points[TRAMPOLINE_COUNT] = {};
 
-    void GenerateTrampolines(Wrapper* wrapper);
+    /// The machine these callbacks belong to. The stubs hold this slot's address, so Disarm changes no code.
+    std::atomic<Wrapper*> m_wrapper;
+
+    static void SetThreadFromSlot(const std::atomic<Wrapper*>* slot);
+    void GenerateTrampolines();
 
 #ifdef _WIN32
-    uint8_t* EmitTrampolineX64(uint8_t* cursor, void* wrapper_ptr, void* set_tls_func, void* handler);
+    uint8_t* EmitTrampolineX64(uint8_t* cursor, void* slot_ptr, void* set_tls_func, void* handler);
 #elif defined(__aarch64__)
-    uint8_t* EmitTrampolineA64(uint8_t* cursor, void* wrapper_ptr, void* set_tls_func, void* handler);
+    uint8_t* EmitTrampolineA64(uint8_t* cursor, void* slot_ptr, void* set_tls_func, void* handler);
 #elif defined(__x86_64__)
-    uint8_t* EmitTrampolineSysV(uint8_t* cursor, void* wrapper_ptr, void* set_tls_func, void* handler);
+    uint8_t* EmitTrampolineSysV(uint8_t* cursor, void* slot_ptr, void* set_tls_func, void* handler);
 #endif
 };
 }

@@ -398,7 +398,7 @@ void VideoHandler::Init()
     // frame goes into m_texture; whoever displays it asks for it.
 }
 
-void VideoHandler::DeInit()
+void VideoHandler::DeInit(bool keep_hw_context)
 {
     {
         std::lock_guard<std::mutex> lock(m_mailbox->mutex);
@@ -436,7 +436,10 @@ void VideoHandler::DeInit()
         m_image.unref();
     }
 
-    DestroyHwRenderContext();
+    if (!keep_hw_context)
+    {
+        DestroyHwRenderContext();
+    }
 }
 
 void VideoHandler::FinishInFlightFrame(Wrapper* wrapper, bool deliver)
@@ -990,7 +993,7 @@ void VideoHandler::NotifyContextDestroy(bool preserve_callback)
     // RetroArch's teardown order so cores can free API objects they own.
     if (m_context_active && m_context_destroy)
     {
-        m_context_destroy();
+        GuardCore("context_destroy", m_context_destroy);
     }
     m_context_active = false;
     if (!preserve_callback)
@@ -1071,7 +1074,7 @@ bool VideoHandler::InitHwRenderContext(int32_t width, int32_t height)
             m_d3d11_ctx.reset();
             return false;
         }
-        m_context_reset();
+        GuardCore("context_reset", m_context_reset);
         m_context_active = true;
         return true;
     }
@@ -1092,7 +1095,7 @@ bool VideoHandler::InitHwRenderContext(int32_t width, int32_t height)
             m_d3d12_ctx.reset();
             return false;
         }
-        m_context_reset();
+        GuardCore("context_reset", m_context_reset);
         m_context_active = true;
         return true;
     }
@@ -1118,7 +1121,7 @@ bool VideoHandler::InitHwRenderContext(int32_t width, int32_t height)
             return false;
         }
         LogOK("Vulkan context created successfully.");
-        m_context_reset();
+        GuardCore("context_reset", m_context_reset);
         m_context_active = true;
         return true;
     }
@@ -1156,7 +1159,7 @@ bool VideoHandler::InitHwRenderContext(int32_t width, int32_t height)
         return false;
     }
 
-    m_context_reset();
+    GuardCore("context_reset", m_context_reset);
     m_context_active = true;
 
     return true;
@@ -1267,7 +1270,7 @@ bool VideoHandler::InitHwRenderContext(int32_t width, int32_t height)
             std::to_string(width) + "x" + std::to_string(height) + ")");
     }
 
-    m_context_reset();
+    GuardCore("context_reset", m_context_reset);
     m_context_active = true;
 
     return true;

@@ -869,11 +869,11 @@ bool EnvironmentHandler::GetDiskEjected() const
 {
     if (m_disk_control_ext_callback.get_eject_state)
     {
-        return m_disk_control_ext_callback.get_eject_state();
+        return GuardCore("get_eject_state", [&] { return m_disk_control_ext_callback.get_eject_state(); });
     }
     if (m_disk_control_callback.get_eject_state)
     {
-        return m_disk_control_callback.get_eject_state();
+        return GuardCore("get_eject_state", [&] { return m_disk_control_callback.get_eject_state(); });
     }
     return false;
 }
@@ -882,11 +882,11 @@ uint32_t EnvironmentHandler::GetDiskImageIndex() const
 {
     if (m_disk_control_ext_callback.get_image_index)
     {
-        return m_disk_control_ext_callback.get_image_index();
+        return GuardCore("get_image_index", [&] { return m_disk_control_ext_callback.get_image_index(); });
     }
     if (m_disk_control_callback.get_image_index)
     {
-        return m_disk_control_callback.get_image_index();
+        return GuardCore("get_image_index", [&] { return m_disk_control_callback.get_image_index(); });
     }
     return 0;
 }
@@ -895,11 +895,11 @@ uint32_t EnvironmentHandler::GetDiskImageCount() const
 {
     if (m_disk_control_ext_callback.get_num_images)
     {
-        return m_disk_control_ext_callback.get_num_images();
+        return GuardCore("get_num_images", [&] { return m_disk_control_ext_callback.get_num_images(); });
     }
     if (m_disk_control_callback.get_num_images)
     {
-        return m_disk_control_callback.get_num_images();
+        return GuardCore("get_num_images", [&] { return m_disk_control_callback.get_num_images(); });
     }
     return 0;
 }
@@ -909,11 +909,11 @@ bool EnvironmentHandler::SetDiskEjected(bool ejected)
     bool ok = false;
     if (m_disk_control_ext_callback.set_eject_state)
     {
-        ok = m_disk_control_ext_callback.set_eject_state(ejected);
+        ok = GuardCore("set_eject_state", [&] { return m_disk_control_ext_callback.set_eject_state(ejected); });
     }
     else if (m_disk_control_callback.set_eject_state)
     {
-        ok = m_disk_control_callback.set_eject_state(ejected);
+        ok = GuardCore("set_eject_state", [&] { return m_disk_control_callback.set_eject_state(ejected); });
     }
     else
     {
@@ -936,11 +936,11 @@ bool EnvironmentHandler::SetDiskImageIndex(uint32_t index)
     bool ok = false;
     if (m_disk_control_ext_callback.set_image_index)
     {
-        ok = m_disk_control_ext_callback.set_image_index(index);
+        ok = GuardCore("set_image_index", [&] { return m_disk_control_ext_callback.set_image_index(index); });
     }
     else if (m_disk_control_callback.set_image_index)
     {
-        ok = m_disk_control_callback.set_image_index(index);
+        ok = GuardCore("set_image_index", [&] { return m_disk_control_callback.set_image_index(index); });
     }
     else
     {
@@ -985,7 +985,7 @@ bool EnvironmentHandler::ReplaceDiskImage(uint32_t index, const std::string& pat
         const retro_add_image_index_t add = m_disk_control_ext_callback.add_image_index
                                                 ? m_disk_control_ext_callback.add_image_index
                                                 : m_disk_control_callback.add_image_index;
-        if (!add || !add())
+        if (!add || !GuardCore("add_image_index", [&] { return add(); }))
         {
             LogWarning("Disk control: no image " + std::to_string(index) + " of " + std::to_string(count) +
                        " and the core added none for " + path);
@@ -997,11 +997,13 @@ bool EnvironmentHandler::ReplaceDiskImage(uint32_t index, const std::string& pat
     bool ok = false;
     if (m_disk_control_ext_callback.replace_image_index)
     {
-        ok = m_disk_control_ext_callback.replace_image_index(index, &info);
+        ok = GuardCore("replace_image_index",
+                       [&] { return m_disk_control_ext_callback.replace_image_index(index, &info); });
     }
     else if (m_disk_control_callback.replace_image_index)
     {
-        ok = m_disk_control_callback.replace_image_index(index, &info);
+        ok =
+            GuardCore("replace_image_index", [&] { return m_disk_control_callback.replace_image_index(index, &info); });
     }
     else
     {
@@ -1119,7 +1121,7 @@ bool EnvironmentHandler::AttachDriveImage(const std::string& unit, const std::st
         const retro_add_image_index_t add = m_disk_control_ext_callback.add_image_index
                                                 ? m_disk_control_ext_callback.add_image_index
                                                 : m_disk_control_callback.add_image_index;
-        if (!add || !add())
+        if (!add || !GuardCore("add_image_index", [&] { return add(); }))
         {
             LogWarning("Disk control: the core added no image slot for " + unit);
             return false;
@@ -1220,7 +1222,9 @@ int64_t EnvironmentHandler::FindDiskSlot(const std::string& path) const
             continue;
         }
         char buffer[4096] = {};
-        if (!m_disk_control_ext_callback.get_image_path(i, buffer, sizeof(buffer)) || !buffer[0])
+        if (!GuardCore("get_image_path",
+                       [&] { return m_disk_control_ext_callback.get_image_path(i, buffer, sizeof(buffer)); }) ||
+            !buffer[0])
         {
             continue;
         }

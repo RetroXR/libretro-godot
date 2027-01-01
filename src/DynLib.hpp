@@ -36,4 +36,9 @@ inline void DynLib_Close(void* handle)
     dlclose(handle);
 #endif
 }
+
+/// Leaves a library loaded for good, without its destructors ever running. Closing the app would run them, over
+/// objects the library stopped in the middle of using, and a static std::thread still running ends in an abort.
+/// False when that could not be arranged.
+bool DynLib_Abandon(void* handle);
 }

@@ -84,8 +84,9 @@ void Wrapper::FinishTeardown()
 
     // Set the thread-local pointer on the main thread so that handler DeInit
     // calls (which call GetCurrentThreadWrapper()) can find the right instance.
+    const bool failed = m_core->HasFailed();
     SetCurrentThreadWrapper(this);
-    m_video_handler->DeInit();
+    m_video_handler->DeInit(failed);
     m_audio_handler->DeInit();
     SetCurrentThreadWrapper(nullptr);
 
@@ -95,6 +96,10 @@ void Wrapper::FinishTeardown()
     ClearCoreIdentity();
 
     m_core->Unload();
+    if (failed)
+    {
+        KeepFailedRun();
+    }
 
     m_core = nullptr;
     m_trampolines = nullptr;
@@ -160,6 +165,20 @@ void Wrapper::EmulationThreadLoop()
             // A machine leading co-scheduled frames runs each one it holds to its
             // end, on this thread, before anything here is torn down.
             LinkCoordinator::Get().LeaveCosched(this);
+
+            // A core that failed stays as it stopped. Its memory is not saved from either: it was in the middle of
+            // something, and the last periodic write is a whole one. What it registered on the cables goes.
+            if (m_core->HasFailed())
+            {
+                m_trampolines->Disarm();
+                m_save_regions.Unload();
+                m_sram_pending = godot::PackedByteArray();
+                m_camera_handler->Detach();
+                LinkCoordinator::Get().DropOwner(this);
+                SetCurrentThreadWrapper(nullptr);
+                LogWarning("Libretro thread stopped; the failed core was neither unloaded nor saved from.");
+                return;
+            }
 
             // Every successful libretro lifecycle call has a matching teardown,
             // including failures before the frame loop begins.
@@ -527,6 +546,11 @@ void Wrapper::EmulationThreadLoop()
 
     m_system_av_info = {};
     m_core->retro_get_system_av_info(&m_system_av_info);
+    if (m_core->HasFailed())
+    {
+        NotifyContentLoadFailed("This core could not start the game.");
+        return;
+    }
     m_video_handler->SetGeometry(&m_system_av_info.geometry);
 
     Log("FPS: " + std::to_string(m_system_av_info.timing.fps) +
@@ -549,7 +573,13 @@ void Wrapper::EmulationThreadLoop()
     const int32_t hw_width = static_cast<int32_t>(m_system_av_info.geometry.base_width);
     const int32_t hw_height = static_cast<int32_t>(m_system_av_info.geometry.base_height);
 
-    if (!m_video_handler->InitHwRenderContext(hw_width, hw_height))
+    const bool video_ready = m_video_handler->InitHwRenderContext(hw_width, hw_height);
+    if (m_core->HasFailed()) // in its context_reset, or building its device
+    {
+        NotifyContentLoadFailed("This core could not start the game.");
+        return;
+    }
+    if (!video_ready)
     {
         LogError("Failed to initialize video");
         return;
@@ -712,6 +742,12 @@ void Wrapper::EmulationThreadLoop()
         {
             break;
         }
+        // Whatever it failed in, a frame, a savestate or a disc swap, each path ends up back here.
+        if (m_core->HasFailed())
+        {
+            ReportCoreFailure();
+            break;
+        }
 
         // Drain main→emu commands (savestates, etc.) strictly between frames
         // so they never re-enter the core mid-retro_run.
@@ -860,6 +896,10 @@ void Wrapper::EmulationThreadLoop()
                 this, [](void* user) { static_cast<Wrapper*>(user)->m_core->retro_run(); }, this,
                 m_video_handler->GetHwContextType() == RETRO_HW_CONTEXT_NONE ? LinkCoordinator::Affinity::Free
                                                                              : LinkCoordinator::Affinity::Bound);
+            if (m_core->HasFailed())
+            {
+                continue; // no frame came of it
+            }
             if (!ran)
             {
                 // Held at power-on for a cabled peer: no frame ran, so none is

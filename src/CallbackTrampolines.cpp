@@ -33,9 +33,9 @@ static void* const k_handlers[] = {
 static_assert(sizeof(k_handlers) / sizeof(k_handlers[0]) == CallbackTrampolines::TRAMPOLINE_COUNT,
               "Must match TRAMPOLINE_COUNT");
 
-CallbackTrampolines::CallbackTrampolines(Wrapper* wrapper)
+CallbackTrampolines::CallbackTrampolines(Wrapper* wrapper) : m_wrapper(wrapper)
 {
-    GenerateTrampolines(wrapper);
+    GenerateTrampolines();
 }
 
 CallbackTrampolines::~CallbackTrampolines()
@@ -51,12 +51,22 @@ CallbackTrampolines::~CallbackTrampolines()
     }
 }
 
+void CallbackTrampolines::SetThreadFromSlot(const std::atomic<Wrapper*>* slot)
+{
+    Wrapper::SetCurrentThreadWrapper(slot->load(std::memory_order_acquire));
+}
+
+void CallbackTrampolines::Disarm()
+{
+    m_wrapper.store(nullptr, std::memory_order_release);
+}
+
 // ============================================================================
 // x86-64 Windows implementation
 // ============================================================================
 #ifdef _WIN32
 
-void CallbackTrampolines::GenerateTrampolines(Wrapper* wrapper)
+void CallbackTrampolines::GenerateTrampolines()
 {
     // One 4KB page holds every ~64-byte stub with room to spare
     m_code_size = 4096;
@@ -67,13 +77,13 @@ void CallbackTrampolines::GenerateTrampolines(Wrapper* wrapper)
         return;
     }
 
-    auto set_tls = reinterpret_cast<void*>(&Wrapper::SetCurrentThreadWrapper);
+    auto set_tls = reinterpret_cast<void*>(&SetThreadFromSlot);
     uint8_t* cursor = static_cast<uint8_t*>(m_code_page);
 
     for (int i = 0; i < TRAMPOLINE_COUNT; ++i)
     {
         m_entry_points[i] = cursor;
-        cursor = EmitTrampolineX64(cursor, wrapper, set_tls, k_handlers[i]);
+        cursor = EmitTrampolineX64(cursor, &m_wrapper, set_tls, k_handlers[i]);
 
         // Align next trampoline to 16 bytes for icache friendliness
         uintptr_t addr = reinterpret_cast<uintptr_t>(cursor);
@@ -100,11 +110,11 @@ void CallbackTrampolines::GenerateTrampolines(Wrapper* wrapper)
     Log("Created " + std::to_string(TRAMPOLINE_COUNT) + " callback trampolines");
 }
 
-uint8_t* CallbackTrampolines::EmitTrampolineX64(uint8_t* cursor, void* wrapper_ptr, void* set_tls_func, void* handler)
+uint8_t* CallbackTrampolines::EmitTrampolineX64(uint8_t* cursor, void* slot_ptr, void* set_tls_func, void* handler)
 {
     // Trampoline strategy:
     //   1. Save all 4 potential argument registers (RCX, RDX, R8, R9)
-    //   2. Call SetCurrentThreadWrapper(wrapper_ptr)
+    //   2. Call SetThreadFromSlot(slot_ptr)
     //   3. Restore argument registers
     //   4. Tail-jump to the original handler
     //
@@ -133,10 +143,10 @@ uint8_t* CallbackTrampolines::EmitTrampolineX64(uint8_t* cursor, void* wrapper_p
     *cursor++ = 0xEC;
     *cursor++ = 0x28;
 
-    // movabs rcx, <wrapper_ptr>  (first arg to SetCurrentThreadWrapper)
+    // movabs rcx, <slot_ptr>  (first arg to SetThreadFromSlot)
     *cursor++ = 0x48;
     *cursor++ = 0xB9;
-    std::memcpy(cursor, &wrapper_ptr, 8);
+    std::memcpy(cursor, &slot_ptr, 8);
     cursor += 8;
 
     // movabs rax, <set_tls_func>
@@ -189,7 +199,7 @@ static void Emit32(uint8_t*& cursor, uint32_t instr)
     cursor += 4;
 }
 
-void CallbackTrampolines::GenerateTrampolines(Wrapper* wrapper)
+void CallbackTrampolines::GenerateTrampolines()
 {
     long page_size = sysconf(_SC_PAGESIZE);
     m_code_size = static_cast<size_t>(page_size > 0 ? page_size : 4096);
@@ -201,7 +211,7 @@ void CallbackTrampolines::GenerateTrampolines(Wrapper* wrapper)
         return;
     }
 
-    auto set_tls = reinterpret_cast<void*>(&Wrapper::SetCurrentThreadWrapper);
+    auto set_tls = reinterpret_cast<void*>(&SetThreadFromSlot);
     uint8_t* cursor = static_cast<uint8_t*>(m_code_page);
 
     for (int i = 0; i < TRAMPOLINE_COUNT; ++i)
@@ -211,7 +221,7 @@ void CallbackTrampolines::GenerateTrampolines(Wrapper* wrapper)
         cursor = reinterpret_cast<uint8_t*>((addr + 7) & ~uintptr_t(7));
 
         m_entry_points[i] = cursor;
-        cursor = EmitTrampolineA64(cursor, wrapper, set_tls, k_handlers[i]);
+        cursor = EmitTrampolineA64(cursor, &m_wrapper, set_tls, k_handlers[i]);
     }
 
     if (mprotect(m_code_page, m_code_size, PROT_READ | PROT_EXEC) != 0)
@@ -231,11 +241,11 @@ void CallbackTrampolines::GenerateTrampolines(Wrapper* wrapper)
     Log("Created " + std::to_string(TRAMPOLINE_COUNT) + " callback trampolines");
 }
 
-uint8_t* CallbackTrampolines::EmitTrampolineA64(uint8_t* cursor, void* wrapper_ptr, void* set_tls_func, void* handler)
+uint8_t* CallbackTrampolines::EmitTrampolineA64(uint8_t* cursor, void* slot_ptr, void* set_tls_func, void* handler)
 {
     // AArch64 trampoline strategy (same as x86-64 but different registers):
     //   1. Save x0-x7 (all potential arg registers) and x30 (link register)
-    //   2. Load embedded Wrapper* into x0, call SetCurrentThreadWrapper
+    //   2. Load embedded slot pointer into x0, call SetThreadFromSlot
     //   3. Restore all registers
     //   4. Tail-branch to original handler
     //
@@ -252,8 +262,8 @@ uint8_t* CallbackTrampolines::EmitTrampolineA64(uint8_t* cursor, void* wrapper_p
     Emit32(cursor, 0xA9031FE6); // stp x6, x7, [sp, #0x30]
     Emit32(cursor, 0xF90023FE); // str x30,    [sp, #0x40]
 
-    // Load wrapper_ptr and set_tls from literal pool (PC-relative LDR)
-    // Pool item 0 (wrapper_ptr) at offset 64. Instruction 5 at offset 20. Delta = 44.
+    // Load slot_ptr and set_tls from literal pool (PC-relative LDR)
+    // Pool item 0 (slot_ptr) at offset 64. Instruction 5 at offset 20. Delta = 44.
     Emit32(cursor, 0x58000000 | ((44 / 4) << 5) | 0); // ldr x0, [pc, #44]
     // Pool item 1 (set_tls_func) at offset 72. Instruction 6 at offset 24. Delta = 48.
     Emit32(cursor, 0x58000000 | ((48 / 4) << 5) | 9); // ldr x9, [pc, #48]
@@ -277,8 +287,8 @@ uint8_t* CallbackTrampolines::EmitTrampolineA64(uint8_t* cursor, void* wrapper_p
     // NOP pad to align literal pool to 8 bytes (15 instructions = 60 bytes, need 64)
     Emit32(cursor, 0xD503201F); // nop
 
-    // Pool item 0: wrapper_ptr (offset 64 from code_start)
-    std::memcpy(cursor, &wrapper_ptr, 8);
+    // Pool item 0: slot_ptr (offset 64 from code_start)
+    std::memcpy(cursor, &slot_ptr, 8);
     cursor += 8;
     // Pool item 1: set_tls_func (offset 72)
     std::memcpy(cursor, &set_tls_func, 8);
@@ -295,7 +305,7 @@ uint8_t* CallbackTrampolines::EmitTrampolineA64(uint8_t* cursor, void* wrapper_p
 // ============================================================================
 #elif defined(__x86_64__)
 
-void CallbackTrampolines::GenerateTrampolines(Wrapper* wrapper)
+void CallbackTrampolines::GenerateTrampolines()
 {
     long page_size = sysconf(_SC_PAGESIZE);
     m_code_size = static_cast<size_t>(page_size > 0 ? page_size : 4096);
@@ -307,13 +317,13 @@ void CallbackTrampolines::GenerateTrampolines(Wrapper* wrapper)
         return;
     }
 
-    auto set_tls = reinterpret_cast<void*>(&Wrapper::SetCurrentThreadWrapper);
+    auto set_tls = reinterpret_cast<void*>(&SetThreadFromSlot);
     uint8_t* cursor = static_cast<uint8_t*>(m_code_page);
 
     for (int i = 0; i < TRAMPOLINE_COUNT; ++i)
     {
         m_entry_points[i] = cursor;
-        cursor = EmitTrampolineSysV(cursor, wrapper, set_tls, k_handlers[i]);
+        cursor = EmitTrampolineSysV(cursor, &m_wrapper, set_tls, k_handlers[i]);
 
         // Align next trampoline to 16 bytes for icache friendliness
         uintptr_t addr = reinterpret_cast<uintptr_t>(cursor);
@@ -336,16 +346,16 @@ void CallbackTrampolines::GenerateTrampolines(Wrapper* wrapper)
     Log("Created " + std::to_string(TRAMPOLINE_COUNT) + " callback trampolines");
 }
 
-uint8_t* CallbackTrampolines::EmitTrampolineSysV(uint8_t* cursor, void* wrapper_ptr, void* set_tls_func, void* handler)
+uint8_t* CallbackTrampolines::EmitTrampolineSysV(uint8_t* cursor, void* slot_ptr, void* set_tls_func, void* handler)
 {
     // System V AMD64 trampoline. On entry the integer/pointer args are in
     // RDI, RSI, RDX, RCX, R8, R9; float/vector args in XMM0-7; and for a variadic
     // callee (the log callback) AL holds the number of vector regs used. We must
-    // call SetCurrentThreadWrapper(wrapper) without disturbing any of those, then
+    // call SetThreadFromSlot(wrapper) without disturbing any of those, then
     // tail-jump to the real handler with every argument register intact.
     //
     //   1. Save RDI,RSI,RDX,RCX,R8,R9 + RAX (AL), then XMM0-7
-    //   2. RDI = wrapper_ptr; call SetCurrentThreadWrapper (via R11)
+    //   2. RDI = slot_ptr; call SetThreadFromSlot (via R11)
     //   3. Restore XMM0-7, then the GP regs
     //   4. Tail-jump to handler via R11 (so the restored RAX/AL survives)
     //
@@ -385,10 +395,10 @@ uint8_t* CallbackTrampolines::EmitTrampolineSysV(uint8_t* cursor, void* wrapper_
         *cursor++ = static_cast<uint8_t>(i * 16);
     }
 
-    // rdi = wrapper_ptr  (first arg to SetCurrentThreadWrapper)
+    // rdi = slot_ptr  (first arg to SetThreadFromSlot)
     *cursor++ = 0x48;
     *cursor++ = 0xBF; // movabs rdi, imm64
-    std::memcpy(cursor, &wrapper_ptr, 8);
+    std::memcpy(cursor, &slot_ptr, 8);
     cursor += 8;
     // r11 = set_tls_func; call r11
     *cursor++ = 0x49;
