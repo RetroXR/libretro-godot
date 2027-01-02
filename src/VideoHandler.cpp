@@ -1619,6 +1619,16 @@ godot::Dictionary VideoHandler::GetTransferStats() const
         stage["max_ms"] = counter.max_ns.load(std::memory_order_relaxed) / 1e6;
         result[names[i]] = stage;
     }
+    // Hardware frames that stay on the GPU: pictures the core drew, and those no slot was free for, never shown.
+    std::lock_guard<std::mutex> lock(m_mailbox->mutex);
+    if (m_mailbox->ring)
+    {
+        Dictionary shared;
+        shared["slots"] = SharedFrameRing::kSlots;
+        shared["pictures"] = static_cast<int64_t>(m_mailbox->ring->Asked());
+        shared["no_slot"] = static_cast<int64_t>(m_mailbox->ring->Refused());
+        result["shared_ring"] = shared;
+    }
     return result;
 }
 

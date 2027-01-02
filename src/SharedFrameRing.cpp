@@ -309,10 +309,9 @@ bool SharedFrameRing::Build(uint32_t width, uint32_t height, uint32_t generation
         }
         slot.texture.instantiate();
         slot.texture->set_texture_rd_rid(slot.rd_texture);
-        m_free_from[i].store(0, std::memory_order_release);
     }
 
-    m_shown = -1;
+    m_frames.Reset();
     m_built = true;
     Log("[SharedFrames] ring " + std::to_string(generation) + ": " + std::to_string(kSlots) + " slots of " +
         std::to_string(width) + "x" + std::to_string(height) + " on Godot's device");
@@ -325,14 +324,7 @@ void SharedFrameRing::Show(int slot)
     {
         return;
     }
-    const int previous = m_shown;
-    m_shown = slot;
-    m_free_from[slot].store(kBusy, std::memory_order_release);
-    if (previous >= 0 && previous != slot)
-    {
-        m_free_from[previous].store(m_frames_drawn.load(std::memory_order_acquire) + FramesInFlightMargin(),
-                                    std::memory_order_release);
-    }
+    m_frames.Show(slot, FramesInFlightMargin());
 }
 
 Ref<Texture2D> SharedFrameRing::Texture(int slot) const
@@ -476,9 +468,8 @@ bool SharedFrameRing::BuildFromHandles(uint32_t width, uint32_t height, uint32_t
         }
         slot.texture.instantiate();
         slot.texture->set_texture_rd_rid(slot.rd_texture);
-        m_free_from[i].store(0, std::memory_order_release);
     }
-    m_shown = -1;
+    m_frames.Reset();
     m_built = true;
     Log("[SharedFrames] ring " + std::to_string(generation) + ": " + std::to_string(kSlots) + " " +
         (kind == HandleKind::D3D12Resource ? "D3D12 resources" : "D3D11 textures") + (bgra ? " (BGRA)" : "") + " of " +
@@ -637,30 +628,43 @@ Ref<Image> SharedFrameRing::ReadBack(int slot) const
 
 int SharedFrameRing::AcquireFree()
 {
-    const uint64_t now = m_frames_drawn.load(std::memory_order_acquire);
-    for (int i = 0; i < kSlots; ++i)
+    const int slot = m_frames.Acquire();
+    LogRefusals();
+    return slot;
+}
+
+/// Every 10 s, if one picture in twenty or more had no slot. A core that runs faster than the display is meant to
+/// lose some, so the line gives its rate too.
+void SharedFrameRing::LogRefusals()
+{
+    const auto now = std::chrono::steady_clock::now();
+    const double seconds = std::chrono::duration<double>(now - m_refusals_from).count();
+    if (seconds < 10.0)
     {
-        uint64_t from = m_free_from[i].load(std::memory_order_acquire);
-        if (from != kBusy && now >= from &&
-            m_free_from[i].compare_exchange_strong(from, kBusy, std::memory_order_acq_rel))
-        {
-            return i;
-        }
+        return;
     }
-    return -1;
+    const uint64_t asked = Asked() - m_refusals_asked;
+    const uint64_t refused = Refused() - m_refusals_refused;
+    if (m_refusals_from.time_since_epoch().count() != 0 && refused * 20 >= asked && refused > 0)
+    {
+        LogWarning("[SharedFrames] ring " + std::to_string(m_generation) + ": " + std::to_string(refused) + " of " +
+                   std::to_string(asked) + " pictures never shown in " + std::to_string(static_cast<int>(seconds)) +
+                   " s, none of " + std::to_string(kSlots) + " slots free (the core drew " +
+                   std::to_string(static_cast<int>(static_cast<double>(asked) / seconds + 0.5)) + " a second)");
+    }
+    m_refusals_from = now;
+    m_refusals_asked = Asked();
+    m_refusals_refused = Refused();
 }
 
 void SharedFrameRing::Abandon(int slot)
 {
-    if (slot >= 0 && slot < kSlots)
-    {
-        m_free_from[slot].store(0, std::memory_order_release);
-    }
+    m_frames.Abandon(slot);
 }
 
 void SharedFrameRing::DestroySlots()
 {
-    const uint64_t free_at = m_frames_drawn.load(std::memory_order_acquire) + FramesInFlightMargin() + 1;
+    const uint64_t free_at = m_frames.FramesDrawn() + FramesInFlightMargin() + 1;
     std::lock_guard<std::mutex> lock(g_dead_mutex);
     for (GodotSlot& slot : m_slots)
     {
@@ -692,7 +696,6 @@ void SharedFrameRing::DestroySlots()
         slot = GodotSlot{};
     }
     m_built = false;
-    m_shown = -1;
 }
 
 void SharedFrameRing::Retire()

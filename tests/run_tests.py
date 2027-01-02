@@ -60,6 +60,8 @@ TESTS = {
     "save_regions_test.cpp": [],
     # Header-only: every string a path is made from, or made into, is UTF-8.
     "utf8_path_test.cpp": [],
+    # Header-only: which of the shared ring's pictures are free, while SharedFrameRing.cpp is Vulkan and Godot.
+    "frame_slots_test.cpp": [],
     # Header-only: R.O.B.'s per-frame brightness, read on the emulation thread.
     "frame_luma_test.cpp": [],
     # What a core throws, caught. The compiler's own exceptions only; a core of another

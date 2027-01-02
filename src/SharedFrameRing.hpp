@@ -1,11 +1,13 @@
 #pragma once
 
+#include "FrameSlots.hpp"
+
 #include <godot_cpp/classes/texture2d.hpp>
 #include <godot_cpp/classes/texture2drd.hpp>
 #include <godot_cpp/variant/rid.hpp>
 
 #include <array>
-#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -30,11 +32,14 @@ namespace Xenu
 /// Threads: Build/Show/Retire on the MAIN thread (they touch the RenderingDevice);
 /// AcquireFree/MarkPosted on the EMULATION thread. A slot the main thread has shown
 /// stays busy until Godot has drawn enough frames after replacing it that the GPU
-/// cannot still be sampling it (kFramesInFlightMargin).
+/// cannot still be sampling it (FramesInFlightMargin).
 class SharedFrameRing
 {
   public:
-    static constexpr int kSlots = 4;
+    /// Every picture of a core no faster than the display: one shown, one posted, one being written, and one
+    /// for each frame of FramesInFlightMargin() (4) a replaced one waits. It was 4, and a 60 fps core on a 72 Hz
+    /// headset then had nowhere to put about half of its pictures (tests/frame_slots_test.cpp).
+    static constexpr int kSlots = 7;
 
     struct SlotExport
     {
@@ -90,17 +95,21 @@ class SharedFrameRing
     /// first: reading the imported image back directly (Texture2DRD::get_image)
     /// returns its memory in the wrong layout, diagonal stripes, measured.
     godot::Ref<godot::Image> ReadBack(int slot) const;
-    int Shown() const { return m_shown; }
+    int Shown() const { return m_frames.Shown(); }
 
     /// Main thread, once a frame: what the emulation thread compares slots against.
-    void Tick(uint64_t frames_drawn) { m_frames_drawn.store(frames_drawn, std::memory_order_release); }
+    void Tick(uint64_t frames_drawn) { m_frames.Tick(frames_drawn); }
 
     /// Emulation thread. A slot nothing is reading and nothing will read, marked
-    /// busy before it is returned; -1 when every slot is still in use (the caller
-    /// then skips publishing this frame: the screen cannot show it anyway).
+    /// busy before it is returned; -1 when every slot is still in use. The caller
+    /// then skips publishing this frame: right for a core that outruns the
+    /// display, a lost picture for any other, so it is counted and logged.
     int AcquireFree();
     /// Emulation thread: give back a slot it acquired and never posted.
     void Abandon(int slot);
+    /// Pictures a slot was asked for since the ring was built, and those that got none.
+    uint64_t Asked() const { return m_frames.Asked(); }
+    uint64_t Refused() const { return m_frames.Refused(); }
 
     /// Main thread. Hand the Godot-side objects to the deferred free list; they
     /// are destroyed once the GPU is done with them.
@@ -128,19 +137,20 @@ class SharedFrameRing
     };
 
     void DestroySlots();
+    void LogRefusals();
 
     uint32_t m_generation = 0;
     uint32_t m_width = 0;
     uint32_t m_height = 0;
     bool m_bgra = false;
     std::array<GodotSlot, kSlots> m_slots{};
-    int m_shown = -1;
     bool m_built = false;
+    FrameSlots<kSlots> m_frames;
 
-    static constexpr uint64_t kBusy = ~0ull;
-    /// Godot frame number from which a slot is free; kBusy while posted or shown.
-    std::array<std::atomic<uint64_t>, kSlots> m_free_from{};
-    std::atomic<uint64_t> m_frames_drawn{0};
+    // Emulation thread: the stretch LogRefusals is counting.
+    std::chrono::steady_clock::time_point m_refusals_from{};
+    uint64_t m_refusals_asked = 0;
+    uint64_t m_refusals_refused = 0;
 };
 /// What the emulation thread and Godot's threads exchange about a ring, held by
 /// shared_ptr so work queued to the render thread never outlives it.
